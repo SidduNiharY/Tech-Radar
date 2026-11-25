@@ -1,0 +1,14 @@
+# Models the owner approved (Phase 10 Task 2, SEC-23, D10, D29).
+#
+# Only these tags can be requested from the Models screen, pulled by `make pull-approved`
+# (the `ollama-pull` service, profile `pull`), and switched to. The app never pulls: it only
+# queues a request. `roles` lists the jobs a tag may do; the worker/checker family rule is
+# checked again at every switch. Edit this file by hand, in a reviewed commit.
+models:
+  - {tag: "qwen3.5:4b", family: qwen, roles: [worker, checker, vision], note: "the default worker and vision model"}
+  - {tag: "qwen3.5:9b", family: qwen, roles: [worker, checker, night, vision], note: "bigger worker; check the fit first"}
+  - {tag: "gemma4:e2b-it-qat", family: gemma, roles: [worker, checker, vision], note: "the default checker"}
+  - {tag: "gemma4:e4b-it-qat", family: gemma, roles: [worker, checker, vision], note: "worker candidate (see README section 5)"}
+  - {tag: "gemma4:12b-it-qat", family: gemma, roles: [checker, night], note: "the default night model"}
+  - {tag: "bge-m3", family: bge, roles: [embed], note: "the embedder; a change means re-indexing"}
+  - {tag: "gemma4:26b-a4b-it-qat", family: gemma, roles: [night], note: "only after the 32 GB RAM upgrade"}

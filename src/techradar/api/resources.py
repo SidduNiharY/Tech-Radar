@@ -4,6 +4,8 @@
   `GET` cannot write even by mistake (SEC-54: GET never changes data).
 - A Procrastinate app (as `tr_app`) to defer jobs by name; the API imports no job code.
 - Ollama's `/api/ps` and `/proc/meminfo` for the Models screen, read without the proxy.
+- Ollama's `/api/tags` (Phase 10): which models are installed. No proxy, no redirects, a short
+  timeout and a size cap; any odd reply means "unknown" (None) and every switch is refused.
 
 Nothing connects or reads a secret until a route needs it, so building the app (tests, the
 OpenAPI export) touches no database.
@@ -14,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import urllib.request
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
@@ -30,6 +33,10 @@ logger = logging.getLogger(__name__)
 Defer = Callable[[str, Mapping[str, Any]], Awaitable[None]]
 OLLAMA_TIMEOUT_S = 3.0
 MAX_PS_BYTES = 256_000
+MAX_TAGS_BYTES = 256_000
+MAX_TAGS = 500
+# The same shape as `RoleModel.ollama_tag`, so an installed name can only match a valid tag.
+_TAG = re.compile(r"[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)?")
 MEMINFO = Path("/proc/meminfo")
 
 
@@ -121,6 +128,57 @@ async def ollama_ps(base_url: str) -> list[dict[str, Any]]:
         logger.info("ollama /api/ps unavailable")
         return []
     return parse_ollama_ps(payload)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # a 3xx then raises HTTPError: never follow Ollama elsewhere
+
+
+class ReplyTooLarge(ValueError):
+    """A reply over its size cap: treated as no answer."""
+
+
+def parse_ollama_tags(payload: object) -> frozenset[str] | None:
+    """`{"models": [{"name": ...}, ...]}` to the installed tag names; None if malformed.
+
+    Names that are not valid tags are skipped. `name:latest` also counts as `name`, the way
+    the approved list writes untagged models (`bge-m3`).
+    """
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return None
+    tags: set[str] = set()
+    for m in models[:MAX_TAGS]:
+        name = m.get("name") if isinstance(m, dict) else None
+        if not isinstance(name, str) or len(name) > 200 or not _TAG.fullmatch(name):
+            continue
+        tags.add(name)
+        if name.endswith(":latest"):
+            tags.add(name.removesuffix(":latest"))
+    return frozenset(tags)
+
+
+def _fetch_tags(url: str) -> object:
+    # No proxy (Ollama is on the internal `llm` network) and no redirects.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(url, timeout=OLLAMA_TIMEOUT_S) as resp:  # noqa: S310 (fixed http URL)
+        raw = resp.read(MAX_TAGS_BYTES + 1)
+    if len(raw) > MAX_TAGS_BYTES:
+        raise ReplyTooLarge("ollama /api/tags reply over the cap")
+    return json.loads(raw.decode("utf-8"))
+
+
+async def ollama_tags(base_url: str) -> frozenset[str] | None:
+    """Installed tags, or None when Ollama does not answer well (callers then refuse)."""
+    if not base_url.startswith("http://"):
+        return None
+    try:
+        payload = await asyncio.to_thread(_fetch_tags, base_url.rstrip("/") + "/api/tags")
+    except Exception:  # unreachable, slow, redirected, too big or not JSON
+        logger.info("ollama /api/tags unavailable")
+        return None
+    return parse_ollama_tags(payload)
 
 
 def parse_meminfo(text: str) -> tuple[int, int]:
