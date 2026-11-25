@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from techradar.planner.progress import Pattern, WeekProgress
 from techradar.planner.sessions import Goal
 from techradar.schemas.pipeline import Section
 from techradar.tickets import ConfirmResult, Ticket
@@ -28,6 +29,7 @@ __all__ = [
     "FourQuestionsOut",
     "LoadedModel",
     "ModelsStatus",
+    "Pattern",
     "QuizQuestion",
     "RateCardRequest",
     "RateCardResponse",
@@ -38,6 +40,7 @@ __all__ = [
     "TodayItem",
     "TodayResponse",
     "UserSettings",
+    "WeekProgress",
 ]
 
 MAX_QUESTION_CHARS = 500
