@@ -6,13 +6,26 @@ from pathlib import Path
 import numpy as np
 
 
-def decode_audio(path: Path, *, sr: int = 16_000, timeout_s: int = 60) -> np.ndarray:
-    """Decode audio file to single-channel 32-bit float PCM at specified sample rate."""
-    cmd = [
-        "ffmpeg",
-        "-nostdin",
-        "-i",
-        str(path),
+def decode_audio(
+    path: Path,
+    *,
+    sr: int = 16_000,
+    timeout_s: int = 60,
+    container: str | None = None,
+    max_s: float | None = None,
+) -> np.ndarray:
+    """Decode audio file to single-channel 32-bit float PCM at specified sample rate.
+
+    With `container` (Phase 9), ffmpeg reads only local files (`-protocol_whitelist file`) with
+    that demuxer and nothing else; with `max_s`, at most that many seconds are decoded.
+    """
+    cmd = ["ffmpeg", "-nostdin"]
+    if container is not None:
+        cmd += ["-protocol_whitelist", "file", "-f", container]
+    cmd += ["-i", str(path)]
+    if max_s is not None:
+        cmd += ["-t", str(max_s)]
+    cmd += [
         "-ac",
         "1",
         "-ar",
