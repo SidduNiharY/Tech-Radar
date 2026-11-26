@@ -23,6 +23,16 @@ __all__ = [
     "AnswerStatus",
     "AskRequest",
     "AskResponse",
+    "CountdownOut",
+    "CoverageCell",
+    "CutoffOut",
+    "DrillOut",
+    "MockOut",
+    "MocksResponse",
+    "PyqOut",
+    "SourceOut",
+    "TypingPassage",
+    "WeightOut",
     "CardBackResponse",
     "CardOut",
     "CitationOut",
@@ -325,3 +335,107 @@ class SeriesOut(_Out):
     kind: Literal["official_fact", "manual", "worldbank"]
     points: list[tuple[date, float]] = Field(default_factory=list)
     change: str
+
+
+# --- exams (Phase 8 Task 8) -----------------------------------------------------------------
+
+
+class CoverageCell(_Out):
+    """One syllabus topic: the screen labels it from `covered` and `has_source`."""
+
+    subject: str
+    topic: str
+    studied_minutes: int
+    revisions_done: int
+    covered: bool
+    n_sources: int = 0
+    has_source: bool = False
+
+
+class PyqOut(_Out):
+    """A past-paper question without its key. `tag_status` "suggested" is not yet confirmed."""
+
+    id: int
+    exam: str
+    year: int
+    paper: str
+    number: int
+    text: str
+    options: list[str] | None = None
+    qtype: str
+    marks: float
+    topic: str | None = None
+    tag_status: Literal["none", "suggested", "confirmed"]
+
+
+class DrillOut(_Out):
+    """Question `n` of today's set, without the answer; `answered` once a choice is stored."""
+
+    n: int
+    kind: str
+    question: str
+    options: list[str]
+    answered: bool = False
+
+
+class TypingPassage(_Out):
+    passage: str
+    keys: int
+
+
+class SectionOut(_Out):
+    name: str
+    score: float
+    max_score: float | None = None
+
+
+class MockOut(_Out):
+    id: int
+    exam: str
+    taken_on: date
+    total: float
+    max_total: float | None = None
+    sections: list[SectionOut] = Field(default_factory=list)
+    source: str
+
+
+class CutoffOut(_Out):
+    exam: str
+    year: int
+    tier: str
+    category: str
+    score: float
+
+
+class MocksResponse(_Out):
+    mocks: list[MockOut] = Field(default_factory=list)
+    cutoffs: list[CutoffOut] = Field(default_factory=list)
+
+
+class WeightOut(_Out):
+    """Topic weight from imported analysis: always shown as `analysis (unverified)`."""
+
+    subject: str
+    topic: str
+    weight: float
+    share: float
+    source: str
+    unverified: bool = True
+
+
+class CountdownOut(_Out):
+    exam: str
+    date: date
+    days_left: int
+    final_30: bool
+
+
+class SourceOut(_Out):
+    """A source tied to a syllabus topic; a `suggested` one waits for the owner's decision."""
+
+    id: int
+    topic: str
+    subject: str
+    kind: str
+    label: str
+    status: Literal["suggested", "confirmed", "dismissed"]
