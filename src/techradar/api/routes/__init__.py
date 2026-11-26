@@ -9,6 +9,7 @@ from techradar.api.routes import (
     exams,
     models,
     practice,
+    profile,
     progress,
     quiz,
     settings,
@@ -30,4 +31,5 @@ ROUTERS: tuple[APIRouter, ...] = (
     voice.router,
     world.router,
     exams.router,
+    profile.router,
 )

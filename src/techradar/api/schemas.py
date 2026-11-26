@@ -29,6 +29,7 @@ __all__ = [
     "DrillOut",
     "MockOut",
     "MocksResponse",
+    "ProfileResponse",
     "PyqOut",
     "SourceOut",
     "TypingPassage",
@@ -439,3 +440,72 @@ class SourceOut(_Out):
     kind: str
     label: str
     status: Literal["suggested", "confirmed", "dismissed"]
+
+
+# --- profile (Phase 11 Task 10) ---------------------------------------------------------------
+
+
+class RuleOut(_Out):
+    """A style rule; `origin` says where it came from: the setup, a weekly report or automatic."""
+
+    id: int
+    mode: str | None = None
+    field: str
+    value: str
+    status: Literal["proposed", "active"]
+    origin: Literal["setup", "report", "automatic"]
+    proposed_at: datetime
+    approved_at: datetime | None = None
+
+
+class MasteryOut(_Out):
+    topic: str
+    level: str
+    quiz_accuracy: float | None = None
+    stability_days: float | None = None
+    reviews: int
+
+
+class WeightOut2(_Out):
+    kind: str
+    key: str
+    value: float
+    floor: float | None = None
+
+
+class LikedExampleOut(_Out):
+    """An answer I liked; shown as plain text and shortened."""
+
+    id: int
+    mode: str
+    question: str
+    answer: str
+
+
+class ChangeOut(_Out):
+    """One automatic or approved change, with what it was before and after."""
+
+    id: int
+    kind: str
+    key: str
+    before: dict[str, object] | None = None
+    after: dict[str, object] | None = None
+    automatic: bool
+    at: datetime
+    undone: bool
+
+
+class ReportOut(_Out):
+    id: int
+    week_start: date
+    text: str
+    sent_at: datetime | None = None
+
+
+class ProfileResponse(_Out):
+    rules: list[RuleOut] = Field(default_factory=list)
+    mastery: list[MasteryOut] = Field(default_factory=list)
+    weights: list[WeightOut2] = Field(default_factory=list)
+    liked_examples: list[LikedExampleOut] = Field(default_factory=list)
+    changes: list[ChangeOut] = Field(default_factory=list)
+    reports: list[ReportOut] = Field(default_factory=list)
