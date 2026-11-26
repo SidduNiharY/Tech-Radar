@@ -33,7 +33,7 @@ from techradar.english.jobs import (
 from techradar.english.reflection import save_reflection
 from techradar.exams.final30 import run_formula_sheets
 from techradar.exams.inbox import csv_handler, exam_official_domains, run_csv_inbox
-from techradar.exams.mock_intake import collect_mock_results
+from techradar.exams.mock_intake import MOCK_FILE_REPLIES, collect_mock_results, take_mock_file
 from techradar.exams.pyq_intake import PYQ_RECORDS_DIR, collect_pyq_results, queue_gate_papers
 from techradar.exams.sources import enqueue_sources_digest, run_suggest_topic_sources
 from techradar.exams.syllabus import sync_syllabus
@@ -42,6 +42,7 @@ from techradar.feedback.pairs import run_pair
 from techradar.feedback.report import run_weekly_report
 from techradar.feedback.search_tuning import run_tune_books
 from techradar.fetcher.owner import OWNER_FILE_REPLIES, intake_link, take_owner_file
+from techradar.intake.mock_files import MOCK_DIR
 from techradar.jarvis.greeting import run_prepare_greeting
 from techradar.library.inbox import load_limits, plan_library_intake
 from techradar.library.index import index_library_chapter
@@ -103,6 +104,7 @@ from techradar.worker.names import (
     NIGHT_QUEUE,
     OWNER_FILE,
     OWNER_LINK,
+    OWNER_MOCK,
     POLISH,
     PREDICTIONS_SYNC,
     QUIZ,
@@ -1012,6 +1014,36 @@ async def owner_file_job(name: str) -> None:
             await session.commit()
 
 
+# --- Phase 8 Task 5: `mock` scorecards from the owner --------------------------------
+# The bot saves the checked bytes in data/telegram-in/mock and defers this job with the hash
+# name; it never writes raw/ or parse-jobs/. Here the file is read without following links,
+# checked again, copied into raw/, recorded in mock_jobs (committed), then queued for the
+# parser sandbox. mock_collect_job answers only results that match a recorded job.
+
+
+@app.task(queue="io", name=OWNER_MOCK)
+async def owner_mock_job(name: str) -> None:
+    """Move the owner's saved scorecard into raw/, record it and queue it for the parser."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        outcome = await take_mock_file(
+            session,
+            name,
+            settings.data_dir / "telegram-in" / MOCK_DIR,
+            settings.data_dir / "raw",
+            settings.data_dir / "parse-jobs",
+            now=datetime.now(UTC),
+        )
+        if outcome != "queued":  # the bot already said it got the scorecard
+            await enqueue_message(
+                session,
+                chat_id=settings.telegram_owner_chat_id,
+                text=MOCK_FILE_REPLIES[outcome],
+                purpose="mock",
+            )
+            await session.commit()
+
+
 # --- Phase 7: understanding and world -----------------------------------------------
 # Night jobs sit on the `night` queue and are `night_only`: outside 01:00 to 05:00 they put
 # themselves back for the next window. Periodic jobs take the `timestamp` procrastinate passes.
@@ -1493,6 +1525,7 @@ async def mock_collect_job(timestamp: int | None = None) -> None:  # periodic: g
             settings.data_dir / "clean",
             _exam_models()[0],
             today=_local_now().date(),
+            now=datetime.now(UTC),
             category=settings.exam_category,
             send=send,
         )

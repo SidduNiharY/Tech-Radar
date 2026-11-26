@@ -1,6 +1,7 @@
 """Private, no-follow writes and reads of files the owner sends through Telegram.
 
-Phase 3 Task 3 (PDFs and pasted text) and Phase 6 Task 1 (voice notes). A file is always named
+Phase 3 Task 3 (PDFs and pasted text), Phase 6 Task 1 (voice notes) and Phase 8 Task 5 (`mock`
+scorecard screenshots). A file is always named
 `<sha256>.<ext>`: the hash of its bytes and an extension from the checked type, never the name
 Telegram reports. Writes go to a private temp file (O_CREAT | O_EXCL | O_NOFOLLOW, mode 0o640)
 inside a folder opened with O_NOFOLLOW, then are hard-linked into place, so nothing is ever
@@ -22,9 +23,9 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-OwnerExt = Literal["pdf", "html", "ogg"]
-EXTS: frozenset[str] = frozenset({"pdf", "html", "ogg"})
-NAME_RE = re.compile(r"[0-9a-f]{64}\.(?:pdf|html|ogg)")
+OwnerExt = Literal["pdf", "html", "ogg", "png", "jpg"]
+EXTS: frozenset[str] = frozenset({"pdf", "html", "ogg", "png", "jpg"})
+NAME_RE = re.compile(r"[0-9a-f]{64}\.(?:pdf|html|ogg|png|jpg)")
 FILE_MODE = 0o640
 
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

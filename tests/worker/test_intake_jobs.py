@@ -100,6 +100,42 @@ async def test_owner_file_job_tells_the_owner_when_refused(
     assert send.await_args.kwargs["text"] == "Couldn't take that file."
 
 
+def test_owner_mock_job_is_declared_on_the_io_queue() -> None:
+    assert app.tasks["owner_mock"] is tasks.owner_mock_job
+    assert tasks.owner_mock_job.queue == "io"
+
+
+async def test_owner_mock_job_reads_only_the_mock_drop_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch(monkeypatch, tmp_path, tmp_path / "a.txt")
+    take = AsyncMock(return_value="queued")
+    send = AsyncMock()
+    monkeypatch.setattr(tasks, "take_mock_file", take)
+    monkeypatch.setattr(tasks, "enqueue_message", send)
+    await tasks.owner_mock_job(name="a" * 64 + ".png")
+    assert take.await_args.args[1:] == (
+        "a" * 64 + ".png",
+        tmp_path / "telegram-in" / "mock",
+        tmp_path / "raw",
+        tmp_path / "parse-jobs",
+    )
+    send.assert_not_called()  # the bot already said it got the scorecard
+
+
+async def test_owner_mock_job_tells_the_owner_when_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = _patch(monkeypatch, tmp_path, tmp_path / "a.txt")
+    monkeypatch.setattr(tasks, "take_mock_file", AsyncMock(return_value="refused"))
+    send = AsyncMock()
+    monkeypatch.setattr(tasks, "enqueue_message", send)
+    await tasks.owner_mock_job(name="x")
+    assert send.await_args.kwargs["chat_id"] == 42
+    assert send.await_args.kwargs["text"].startswith("Couldn't take that scorecard")
+    session.commit.assert_awaited_once()
+
+
 async def test_analyse_voice_job_without_a_transcriber_tells_the_owner(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

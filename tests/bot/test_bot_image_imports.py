@@ -22,6 +22,8 @@ SRC = Path(__file__).resolve().parents[2] / "src"
         "techradar.bot.routing",
         "techradar.voice.intake",
         "techradar.intake.owner_files",
+        "techradar.bot.mock_intake",  # Phase 8 Task 5
+        "techradar.intake.mock_files",
         "techradar.voice.retention",
         "techradar.bot.voice_callbacks",
         "techradar.bot.main",  # the bot process itself must start in its image
