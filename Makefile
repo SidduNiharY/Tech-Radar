@@ -8,7 +8,7 @@ SHELL_SCRIPTS := $(shell git ls-files '*.sh')
 # Images built from this repo that Trivy scans (gate-1).
 IMAGES := techradar-bot techradar-migrate techradar-postgres
 
-.PHONY: all lint format test test-db test-egress security security-images simulate-1 simulate-2 simulate-2c fixtures-2c guard-eval redteam-live gate-1-mac gate-1 gate-2 rag-eval gate-2b gate-2c gate-3 gate-4 gate-5
+.PHONY: all lint format test test-db test-egress security security-images simulate-1 simulate-2 simulate-2c fixtures-2c guard-eval redteam-live gate-1-mac gate-1 gate-2 rag-eval gate-2b gate-2c gate-3 gate-4 gate-5 pull-approved
 
 all: lint test security
 
@@ -85,6 +85,11 @@ gate-2: gate-1
 	bash security/simulate/phase2.sh
 	bash -n security/simulate/*.sh
 	@echo "GATE 2: automated checks passed. Sign docs/security/gates.md."
+
+# Owner-run only (Phase 10 Task 2, D10, D29): pulls requested tags that are on
+# infra/models/approved.yaml, one y/N at a time. The app never pulls. DRY=1 only lists.
+pull-approved:
+	$(UV_RUN) python scripts/pull_approved.py $(if $(DRY),--dry-run,)
 
 rag-eval:
 	$(UV_RUN) python evals/rag/run.py
