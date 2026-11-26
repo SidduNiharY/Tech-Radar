@@ -214,7 +214,11 @@ def regression_refusal(metrics: Mapping[str, Any]) -> str | None:
     A candidate whose bench run did not measure the cases, or failed any case older than 7 days,
     is refused with `fails <n> regression cases` (a missing measurement counts as a failure).
     """
+    unmeasured = "fails an unmeasured number of regression cases"
+    if not isinstance(metrics, Mapping):
+        return unmeasured
     failed = metrics.get("regression_failed")
-    if failed is None:
-        return "fails an unmeasured number of regression cases"
-    return f"fails {int(failed)} regression cases" if int(failed) > 0 else None
+    # Only a plain count is a measurement: None, bool, str, float or a negative number is not.
+    if not isinstance(failed, int) or isinstance(failed, bool) or failed < 0:
+        return unmeasured
+    return f"fails {failed} regression cases" if failed > 0 else None

@@ -26,11 +26,14 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import AuditEvent, ModelChange, ModelRegistry, ModelTest
+from techradar.feedback.regression import regression_refusal
 from techradar.llm.roles import Role, RoleConfigError, RoleModel, load_roles
 
 DEFAULT_ROLES_PATH = Path("infra/models/roles.yaml")
 NOTIFY_CHANNEL = "model_changed"
 PULL_FIRST = "Pull it first (make pull-approved)"
+# Roles whose candidates must pass the regression cases (Phase 11 Task 8): the ones that answer.
+REGRESSION_ROLES = frozenset({Role.WORKER, Role.CHECKER, Role.NIGHT})
 
 
 class ChangeResult(BaseModel):
@@ -124,6 +127,13 @@ async def set_role_model(
     test = await session.get(ModelTest, test_id)
     if test is None or test.role != role.value or test.tag != tag or not test.passed:
         return _refuse("No passed test for this role and tag")
+
+    # 2b. the regression cases (Phase 11 Task 8): 0 failures on cases older than 7 days,
+    # measured by the candidate's bench run; an unmeasured run counts as a failure.
+    if role in REGRESSION_ROLES:
+        refusal = regression_refusal(test.metrics)
+        if refusal is not None:
+            return _refuse(refusal)
 
     # 3. the family rule
     conflict = await _family_conflict(session, role, family, fallback)

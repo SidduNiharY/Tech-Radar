@@ -1146,14 +1146,19 @@ async def bench_job(role: str, tag: str) -> None:
     One at a time (the `bench` lock) and night-window only, so it never fights the day jobs for
     the GPU. A missing set or an unsupported role is logged, not retried.
     """
+    from dataclasses import replace
+
     from techradar.llm.roles import Role as BenchRole
     from techradar.models.bench_run import (
         BenchDeps,
         BenchSetError,
         UnsupportedRole,
+        add_regression,
         run_role_test,
         store_result,
     )
+    from techradar.models.registry import REGRESSION_ROLES
+    from techradar.rag.answer import answer_question
 
     settings = _get_settings()
     base_roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
@@ -1173,6 +1178,16 @@ async def bench_job(role: str, tag: str) -> None:
         return
     session_factory = make_session_factory("app", settings)
     async with session_factory() as session:
+        if bench_role in REGRESSION_ROLES:
+            # Phase 11 Task 8: the candidate answers the regression cases. Their `passing`
+            # flags are rolled back, so the cases keep the serving model's status.
+            rag = replace(get_rag_deps(), completer=completer_for(bench_role, tag))
+
+            async def candidate(question: str, doc_id: int | None) -> Any:
+                return await answer_question(question, rag, doc_id=doc_id, role=bench_role)
+
+            result = await add_regression(session, result, candidate, now=datetime.now(UTC))
+            await session.rollback()
         test_id = await store_result(session, bench_role, tag, result)
         await session.commit()
     logger.info("bench %s %s: passed=%s test_id=%d", role, tag, result.passed, test_id)
@@ -1632,7 +1647,5 @@ async def _defer_pair(question: str, doc_id: int | None) -> None:
 # WIRING(claude): `fsrs_optimize_job` (monthly) and `practice/optimizer.py` need the `fsrs`
 # package with its optimizer extra, which is not in infra/policy/approved_deps.yaml (and
 # `review_card` reading `user_settings["fsrs_params"]`). Nothing is built for them here.
-# WIRING(claude): `set_role_model` (models/registry.py, Phase 10) is not in this branch. When it
-# is, call `regression_refusal(bench_metrics)` (feedback/regression.py) for the roles worker,
-# checker and night, and add `regression_metrics(await run_regression(..., older_than_days=7))`
-# to the candidate's bench run (models/bench.py).
+# Phase 11 Task 8 hook: `set_role_model` refuses a worker, checker or night candidate unless its
+# bench run (`bench_job`, above) measured 0 failures on regression cases older than 7 days.

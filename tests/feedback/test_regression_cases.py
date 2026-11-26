@@ -39,6 +39,17 @@ def test_model_change_is_refused_on_regression_failure() -> None:
     assert regression_refusal({}) is not None
 
 
+@pytest.mark.parametrize("bad", [-1, True, "0", "lots", None, 1.5, [], {"n": 0}])
+def test_odd_regression_measurement_is_refused(bad: object) -> None:
+    """Only a plain count >= 0 is a measurement: -1, True, "0" or junk never pass."""
+    assert regression_refusal({"regression_failed": bad}) is not None
+
+
+def test_refusal_takes_any_metrics_shape() -> None:
+    assert regression_refusal(None) is not None  # type: ignore[arg-type]
+    assert regression_refusal(["regression_failed", 0]) is not None  # type: ignore[arg-type]
+
+
 async def test_per_book_min_score_replaces_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
     low = HITS[0].model_copy(update={"score": 0.25})
 
