@@ -14,6 +14,7 @@ from techradar.api.routes import (
     tickets,
     today,
     voice,
+    world,
 )
 
 ROUTERS: tuple[APIRouter, ...] = (
@@ -26,4 +27,5 @@ ROUTERS: tuple[APIRouter, ...] = (
     models.router,
     tickets.router,
     voice.router,
+    world.router,
 )

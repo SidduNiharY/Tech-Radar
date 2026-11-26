@@ -32,6 +32,7 @@ __all__ = [
     "ModelsStatus",
     "Pattern",
     "QuizQuestion",
+    "SeriesOut",
     "RateCardRequest",
     "RateCardResponse",
     "ConfirmRequest",
@@ -310,3 +311,17 @@ class VoiceReport(_Out):
     duration_s: float
     kept: bool
     has_audio: bool
+
+
+# --- world (Phase 7) ----------------------------------------------------------------------
+
+
+class SeriesOut(_Out):
+    """One economy series: points oldest first, and one plain sentence about the latest change."""
+
+    series: str
+    label: str
+    unit: str
+    kind: Literal["official_fact", "manual", "worldbank"]
+    points: list[tuple[date, float]] = Field(default_factory=list)
+    change: str
