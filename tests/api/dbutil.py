@@ -39,6 +39,11 @@ API_TABLES = (
     "mcqs",
     "flashcards",
     "pending_actions",
+    # Phase 12
+    "jarvis_writes",
+    "jarvis_turns",
+    "jarvis_sessions",
+    "jarvis_greetings",
 )
 CHUNK_PREFIX = "tests-api/"
 

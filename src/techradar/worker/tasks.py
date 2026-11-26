@@ -1,5 +1,6 @@
 """Procrastinate task definitions for pipeline processing and retention."""
 
+import asyncio
 import logging
 import time
 from datetime import UTC, datetime, timedelta
@@ -43,6 +44,8 @@ from techradar.feedback.report import run_weekly_report
 from techradar.feedback.search_tuning import run_tune_books
 from techradar.fetcher.owner import OWNER_FILE_REPLIES, intake_link, take_owner_file
 from techradar.jarvis.greeting import run_prepare_greeting
+from techradar.jarvis.slow import DELIVER_AFTER_S, run_deliver, run_slow
+from techradar.jarvis.turn import TurnDeps, run_turn
 from techradar.library.inbox import load_limits, plan_library_intake
 from techradar.library.index import index_library_chapter
 from techradar.library.jobs import collect_bulk_results, plan_doc, resume_all
@@ -75,6 +78,7 @@ from techradar.practice.supersede import run_fact_changes
 from techradar.practice.vocab import run_vocab
 from techradar.profile.mastery import compute_mastery
 from techradar.profile.style import mode_of_doc
+from techradar.rag.answer import answer_question
 from techradar.rag.indexer import (
     IndexDeps,
     collect_clipping_results,
@@ -98,6 +102,10 @@ from techradar.worker.names import (
     CLEANUP_VOICE,
     ESSAY_REPLY,
     GRAMMAR_SET,
+    JARVIS_DELIVER,
+    JARVIS_QUEUE,
+    JARVIS_SLOW,
+    JARVIS_TURN,
     MAKE_CHAPTER_CARDS,
     MISTAKES_PAGE,
     NIGHT_QUEUE,
@@ -1232,8 +1240,81 @@ async def trends_job(timestamp: int | None = None) -> None:
 
 
 # --- Phase 12 ---------------------------------------------------------------------
-# Jarvis. Only the greeting is a job here: the router, tickets, the `jarvis` queue and
-# api-voice come with the security tasks (WIRING(claude): Tasks 2 to 5).
+# Jarvis. The turn, slow-answer and delivery jobs run on the `jarvis` queue, which this worker
+# serves (no separate jarvis container). The API stores my turn and defers `jarvis_turn`; the
+# router sees my words only; writes become voice tickets (techradar.jarvis.tools).
+# WIRING(claude): Task 5 (voice-live, GPU lease) and the `api-voice` Unix-socket service are not
+# built; the Jarvis routes live in the main API behind its owner check.
+
+JARVIS_FAST_ANSWER_S = 8.0
+JARVIS_SLOW_ANSWER_S = 300.0
+
+
+def _jarvis_answerer(role: Role, budget_s: float) -> Any:
+    """A grounded answer within `budget_s`: its text when `answered`, otherwise None."""
+
+    async def answer(question: str, doc_id: int | None) -> str | None:
+        try:
+            a = await asyncio.wait_for(
+                answer_question(question, get_rag_deps(), doc_id=doc_id, role=role), budget_s
+            )
+        except TimeoutError:
+            return None
+        return a.text if a.status == "answered" else None
+
+    return answer
+
+
+@app.task(queue=JARVIS_QUEUE, name=JARVIS_TURN)
+async def jarvis_turn(turn_id: int) -> None:
+    """Answer one of my turns; a slow reply queues the slow answer and its delivery."""
+    settings = _get_settings()
+    deps = TurnDeps(
+        completer=_completer(),
+        answer=_jarvis_answerer(Role.WORKER, JARVIS_FAST_ANSWER_S),
+        vault_root=settings.data_dir / "vault",
+    )
+    async with make_session_factory("app", settings)() as session:
+        reply = await run_turn(session, turn_id, deps, datetime.now(UTC))
+        await session.commit()
+    if reply.slow:
+        await jarvis_slow.defer_async(turn_id=turn_id, doc_id=reply.doc_id)
+        await jarvis_deliver.configure(schedule_in={"seconds": DELIVER_AFTER_S}).defer_async(
+            turn_id=turn_id
+        )
+
+
+@app.task(queue=JARVIS_QUEUE, name=JARVIS_SLOW)
+async def jarvis_slow(turn_id: int, doc_id: int | None = None) -> None:
+    """The night model's answer to a slow turn (stored; sent to Telegram if it is late)."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        await run_slow(
+            session,
+            turn_id,
+            _jarvis_answerer(Role.NIGHT, JARVIS_SLOW_ANSWER_S),
+            datetime.now(UTC),
+            doc_id=doc_id,
+            owner_chat_id=settings.telegram_owner_chat_id,
+            tz=settings.tz,
+            vault_root=settings.data_dir / "vault",
+        )
+        await session.commit()
+
+
+@app.task(queue=JARVIS_QUEUE, name=JARVIS_DELIVER)
+async def jarvis_deliver(turn_id: int) -> None:
+    """65 s after a slow reply: an answer the screen did not pick up goes to Telegram."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        await run_deliver(
+            session,
+            turn_id,
+            owner_chat_id=settings.telegram_owner_chat_id,
+            tz=settings.tz,
+            now=datetime.now(UTC),
+        )
+        await session.commit()
 
 
 @app.periodic(cron="*/15 * * * *")
