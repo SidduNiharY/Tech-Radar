@@ -439,6 +439,13 @@ def main() -> None:
     app.add_handler(ChatMemberHandler(handle_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER))
     app.add_handler(PollAnswerHandler(handle_poll_answer))
     app.add_handler(mock_handler())  # Phase 8: a `mock` scorecard, before the general handler
+    # WIRING(claude): Phase 9 Task 1 (handwritten notes, caption `note`) is not built. It should
+    # reuse the owner-only photo path the `mock` caption uses once that moves to the bot's
+    # telegram-in drop folder and a worker job (another branch, migration 0015_mock_jobs):
+    # `purpose="handwriting"`, the parser sandbox's re-encoded PNG, then `read_handwriting`
+    # (Role.VISION, OCR text wrapped as untrusted, NoLinks output). The maths check needs
+    # `sympy` `parse_latex` in a spawn child with a 5 s timeout, and `sympy` is not approved
+    # (owner). Until then formulas would be stored as `unverified`; never eval or sympify.
     app.add_handler(MessageHandler(filters.UpdateType.MESSAGE, handle_message))
     app.add_handler(CallbackQueryHandler(handle_callback_query))
 
