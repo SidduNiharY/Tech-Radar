@@ -55,6 +55,7 @@ from techradar.messaging.outbox import enqueue_message
 from techradar.night.chains import run_chains
 from techradar.night.deep_dive import run_deep_dive
 from techradar.night.glossary import run_glossary
+from techradar.night.know_yourself import run_know_yourself
 from techradar.night.timelines import run_timelines
 from techradar.night.window import in_night_window, next_window_start, night_only
 from techradar.ops.alerts import alert_on_failure
@@ -1675,6 +1676,28 @@ async def group_gd_topic_job(timestamp: int | None = None) -> None:
         sent = await run_group_gd_topic(session, now=datetime.now(UTC))
         await session.commit()
     logger.info("group discussion topics queued: %d", sent)
+
+
+# --- Phase 9: "Know yourself" pack (Task 6) -------------------------------------------
+# A night job: grounded pages from my own context/me pages, written to my vault; only I am
+# told (purpose know_yourself, never a group kind, so the outbox sends it to my chat only).
+
+
+@app.periodic(cron="45 20 * * 6")  # 20:45 UTC Saturday = 02:15 IST Sunday, inside the window
+@app.task(queue=NIGHT_QUEUE, name="know_yourself_job")
+@night_only(task_name="know_yourself_job")
+async def know_yourself_job(timestamp: int | None = None) -> None:
+    """Rewrite context/know-yourself/{district,state}.md from my own pages, once a week."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        results = await run_know_yourself(
+            session,
+            deps=get_rag_deps(),
+            vault_root=settings.data_dir / "vault",
+            owner_chat_id=settings.telegram_owner_chat_id,
+        )
+        await session.commit()
+    logger.info("know yourself: %s", results)
 
 
 # --- Phase 9: after-session analysis of live voice sessions (Task 5) ------------------
