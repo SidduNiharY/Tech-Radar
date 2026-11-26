@@ -26,6 +26,7 @@ __all__ = [
     "CardBackResponse",
     "CardOut",
     "CitationOut",
+    "FixOut",
     "FourQuestionsOut",
     "LoadedModel",
     "ModelsStatus",
@@ -40,7 +41,11 @@ __all__ = [
     "TodayItem",
     "TodayResponse",
     "UserSettings",
+    "VoiceMetricsOut",
+    "VoiceReport",
+    "VoiceSessionOut",
     "WeekProgress",
+    "WordScore",
 ]
 
 MAX_QUESTION_CHARS = 500
@@ -242,3 +247,66 @@ class TicketResponse(_Out):
     """What a route that needs a confirmation returns instead of acting (Task 5b)."""
 
     ticket: Ticket
+
+
+# --- voice (Phase 6 Task 9) -------------------------------------------------------------
+
+
+class VoiceSessionOut(_Out):
+    """One row of the session list; the numbers are None until the session is analysed."""
+
+    id: int
+    source: str
+    created_at: datetime
+    duration_s: float
+    status: str
+    kept: bool
+    words_per_min: float | None = None
+    fillers_per_min: float | None = None
+    avg_pronunciation: float | None = None
+
+
+class VoiceMetricsOut(_Out):
+    words_per_min: float
+    filler_count: int
+    fillers_per_min: float
+    filler_breakdown: dict[str, int] = Field(default_factory=dict)
+    long_pauses: int
+    avg_sentence_words: float
+    type_token_ratio: float
+    overused: list[tuple[str, int]] = Field(default_factory=list)
+
+
+class FixOut(_Out):
+    """One of the (at most three) things to work on, in priority order."""
+
+    kind: Literal["grammar", "pronunciation", "filler", "pace", "vocabulary"]
+    detail: str
+    example: str
+
+
+class WordScore(_Out):
+    """A word with its pronunciation score; `flagged` words are the ones scored under 0.5."""
+
+    word: str
+    start_s: float
+    end_s: float
+    score: float
+    flagged: bool
+
+
+class VoiceReport(_Out):
+    """One session's report: metrics, fixes, word scores and the waveform peaks.
+
+    No transcript and no file path. `has_audio` is true only for a kept recording.
+    """
+
+    id: int
+    status: str
+    metrics: VoiceMetricsOut | None = None
+    fixes: list[FixOut] = Field(default_factory=list)
+    words: list[WordScore] = Field(default_factory=list)
+    peaks: list[float] = Field(default_factory=list)
+    duration_s: float
+    kept: bool
+    has_audio: bool

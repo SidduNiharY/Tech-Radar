@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from techradar.api.routes import ask, models, practice, progress, quiz, settings, tickets, today
+from techradar.api.routes import (
+    ask,
+    models,
+    practice,
+    progress,
+    quiz,
+    settings,
+    tickets,
+    today,
+    voice,
+)
 
 ROUTERS: tuple[APIRouter, ...] = (
     today.router,
@@ -15,4 +25,5 @@ ROUTERS: tuple[APIRouter, ...] = (
     settings.router,
     models.router,
     tickets.router,
+    voice.router,
 )
