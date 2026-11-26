@@ -22,7 +22,12 @@ __all__ = [
     "AnswerQuizRequest",
     "AnswerStatus",
     "AskRequest",
+    "AlertOut",
     "AskResponse",
+    "ChapterOut",
+    "DocOut",
+    "HeartbeatOut",
+    "QuarantineOut",
     "CountdownOut",
     "CoverageCell",
     "CutoffOut",
@@ -509,3 +514,55 @@ class ProfileResponse(_Out):
     liked_examples: list[LikedExampleOut] = Field(default_factory=list)
     changes: list[ChangeOut] = Field(default_factory=list)
     reports: list[ReportOut] = Field(default_factory=list)
+
+
+# --- library, quarantine, security (Phase 4 Task 5b) -----------------------------------------
+
+
+class DocOut(_Out):
+    """A library document. `flagged` is a doc released from quarantine: searchable, not trusted."""
+
+    id: int
+    title: str
+    kind: str
+    status: str
+    n_chapters: int
+    trust: str
+    flagged: bool = False
+    ready_at: datetime | None = None
+
+
+class ChapterOut(_Out):
+    id: int
+    ordinal: int
+    title: str
+    pages: str | None = None
+    read: bool
+    has_summary: bool
+
+
+class QuarantineOut(_Out):
+    """A held item: a file name (never a path), where it came from, and why it was held."""
+
+    id: int
+    name: str
+    origin: str
+    reasons: list[str] = Field(default_factory=list)
+    expires_at: datetime
+
+
+class AlertOut(_Out):
+    """A host security alert. The summary is plain text: show it as text, never as HTML."""
+
+    level: Literal["critical", "warning", "info"]
+    source: str
+    rule: str
+    service: str | None = None
+    summary: str
+    at: datetime
+
+
+class HeartbeatOut(_Out):
+    last_sent: datetime | None = None
+    critical_24h: int
+    warnings_24h: int

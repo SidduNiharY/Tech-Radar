@@ -7,11 +7,14 @@ from fastapi import APIRouter
 from techradar.api.routes import (
     ask,
     exams,
+    library,
     models,
     practice,
     profile,
     progress,
+    quarantine,
     quiz,
+    security,
     settings,
     tickets,
     today,
@@ -32,4 +35,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     world.router,
     exams.router,
     profile.router,
+    library.router,
+    quarantine.router,
+    security.router,
 )
