@@ -1675,3 +1675,28 @@ async def group_gd_topic_job(timestamp: int | None = None) -> None:
         sent = await run_group_gd_topic(session, now=datetime.now(UTC))
         await session.commit()
     logger.info("group discussion topics queued: %d", sent)
+
+
+# --- Phase 9: after-session analysis of live voice sessions (Task 5) ------------------
+# On the `voice` queue (voice-worker: numpy and ffmpeg). Until the voice-live service writes
+# data/voice-live and voice-worker mounts it, the folder is missing and this does nothing.
+
+
+@app.periodic(cron="*/5 * * * *")
+@app.task(
+    queue=VOICE_QUEUE, queueing_lock="live_sessions_scan_queued", name="live_sessions_scan_job"
+)
+async def live_sessions_scan_job(timestamp: int | None = None) -> None:  # periodic: timestamp=
+    """Record finished live sessions (shadowing pitch included) and apply 24-hour retention."""
+    # Imported here: numpy is only sure to be in the voice-worker image.
+    from techradar.voice.audio import decode_audio
+    from techradar.voice.live_jobs import cleanup_live_audio, scan_live_sessions
+
+    settings = _get_settings()
+    root = settings.data_dir / "voice-live"
+    now = datetime.now(UTC)
+    async with make_session_factory("app", settings)() as session:
+        ids = await scan_live_sessions(session, root, decode=decode_audio, now=now)
+        await session.commit()
+    removed = cleanup_live_audio(root, now=now)
+    logger.info("live sessions recorded: %d, audio files deleted: %d", len(ids), removed)
