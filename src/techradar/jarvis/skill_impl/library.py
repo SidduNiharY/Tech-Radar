@@ -8,12 +8,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import LibraryChapter, LibraryDoc
-from techradar.jarvis.skill_impl.result import SkillReply
+from techradar.jarvis.skills import SkillResult
 
 BOOKS_MAX = 5
 
 
-async def run(session: AsyncSession, now: datetime, *, book: str | None = None) -> SkillReply:
+async def run(session: AsyncSession, now: datetime, *, book: str | None = None) -> SkillResult:
     """`library status`. Marking a chapter read is a write: it comes with a ticket."""
     stmt = (
         select(
@@ -32,11 +32,11 @@ async def run(session: AsyncSession, now: datetime, *, book: str | None = None) 
     rows = (await session.execute(stmt)).all()
     if not rows:
         if book:
-            return SkillReply(say=f"I can't find a book called {book} in your library.")
-        return SkillReply(say="Your library has no books yet.")
+            return SkillResult(say=f"I can't find a book called {book} in your library.")
+        return SkillResult(say="Your library has no books yet.")
     parts = [
         f"{title}: {read} of {total} chapters read." for title, total, read in rows[:BOOKS_MAX]
     ]
     more = len(rows) - BOOKS_MAX
     tail = f" And {more} more." if more > 0 else ""
-    return SkillReply(say=" ".join(parts) + tail)
+    return SkillResult(say=" ".join(parts) + tail)

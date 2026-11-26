@@ -31,7 +31,7 @@ from techradar.db.models import (
 )
 from techradar.jarvis.skill_impl import (
     READ_SKILLS,
-    SkillReply,
+    SkillResult,
     ask,
     coach,
     exams,
@@ -136,7 +136,7 @@ def test_skill_sources_only_read():
 
 
 def test_say_is_capped():
-    assert len(SkillReply(say="x" * 5000).say) <= 1200
+    assert len(SkillResult(say="x" * 5000).say) <= 1200
 
 
 async def test_read_only_session_refuses_writes():
@@ -413,7 +413,7 @@ async def test_every_registered_skill_survives_a_read_only_session(session: Asyn
     }
     for name, fn in READ_SKILLS.items():
         r = await fn(spy, NOW, **calls[name])
-        assert isinstance(r, SkillReply) and r.say, name
+        assert isinstance(r, SkillResult) and r.say, name
     assert spy.executed > 0
 
 

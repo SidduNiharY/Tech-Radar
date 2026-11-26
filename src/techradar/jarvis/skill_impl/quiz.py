@@ -1,5 +1,5 @@
 """Quiz skill, start side: read the first question. The running state goes back to the caller
-(`SkillReply.quiz`); storing it and recording answers are writes and belong to the turn code."""
+(`SkillResult.quiz`); storing it and recording answers are writes and belong to the turn code."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import MCQ, QuizAttempt
-from techradar.jarvis.skill_impl.result import SkillReply
+from techradar.jarvis.skills import SkillResult
 from techradar.practice.flashcards import due_cards
 
 LETTERS = "ABCD"
@@ -22,7 +22,7 @@ def read_mcq(question: str, options: list[str]) -> str:
 
 async def run(
     session: AsyncSession, now: datetime, *, kind: str = "mcq", count: int = 10
-) -> SkillReply:
+) -> SkillResult:
     count = max(1, min(count, 20))
     if kind == "mcq":
         answered_today = select(QuizAttempt.mcq_id).where(QuizAttempt.date == now.date())
@@ -39,17 +39,17 @@ async def run(
             .all()
         )
         if not rows:
-            return SkillReply(say="There are no quiz questions waiting today.")
+            return SkillResult(say="There are no quiz questions waiting today.")
         first = rows[0]
-        return SkillReply(
+        return SkillResult(
             say=f"Question 1 of {len(rows)}. {read_mcq(first.question, list(first.options))}",
             quiz={"kind": "mcq", "ids": [r.id for r in rows], "index": 0},
         )
     if kind == "cards":
         cards = (await due_cards(session, now))[:count]
         if not cards:
-            return SkillReply(say="No flashcards are due right now.")
-        return SkillReply(
+            return SkillResult(say="No flashcards are due right now.")
+        return SkillResult(
             say=f"Card 1 of {len(cards)}. {cards[0].front}",
             quiz={"kind": "cards", "ids": [c.id for c in cards], "index": 0},
         )

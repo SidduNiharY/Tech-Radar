@@ -11,12 +11,12 @@ from techradar.db.models import Alert, ExamWatch, SyllabusTopic
 from techradar.exams.final30 import load_exam_dates
 from techradar.exams.sources import topics_without_sources
 from techradar.exams.syllabus import coverage
-from techradar.jarvis.skill_impl.result import SkillReply
+from techradar.jarvis.skills import SkillResult
 
 ALERTS_MAX = 3
 
 
-async def _dates(session: AsyncSession, now: datetime, exam: str | None) -> SkillReply:
+async def _dates(session: AsyncSession, now: datetime, exam: str | None) -> SkillResult:
     dates = await load_exam_dates(session)
     if exam:
         dates = {k: v for k, v in dates.items() if k == exam}
@@ -41,18 +41,18 @@ async def _dates(session: AsyncSession, now: datetime, exam: str | None) -> Skil
     for title, changed in alerts:
         parts.append(f"Latest change: {title} on {changed.day} {changed.strftime('%b')}.")
     if not parts:
-        return SkillReply(say="No exam dates are set and there are no exam alerts.")
-    return SkillReply(say=" ".join(parts))
+        return SkillResult(say="No exam dates are set and there are no exam alerts.")
+    return SkillResult(say=" ".join(parts))
 
 
-async def _progress(session: AsyncSession, exam: str | None) -> SkillReply:
+async def _progress(session: AsyncSession, exam: str | None) -> SkillResult:
     if exam:
         names = [exam]
     else:
         stmt = select(SyllabusTopic.exam).distinct().order_by(SyllabusTopic.exam)
         names = list((await session.execute(stmt)).scalars().all())
     if not names:
-        return SkillReply(say="No syllabus is loaded yet.")
+        return SkillResult(say="No syllabus is loaded yet.")
     parts = []
     for name in names:
         cov = await coverage(session, name)
@@ -62,12 +62,12 @@ async def _progress(session: AsyncSession, exam: str | None) -> SkillReply:
         covered = sum(1 for c in cov if c.covered)
         missing = len(await topics_without_sources(session, name))
         parts.append(f"{name}: {covered} of {len(cov)} topics covered, {missing} without a source.")
-    return SkillReply(say=" ".join(parts))
+    return SkillResult(say=" ".join(parts))
 
 
 async def run(
     session: AsyncSession, now: datetime, *, op: str = "dates", exam: str | None = None
-) -> SkillReply:
+) -> SkillResult:
     if op == "dates":
         return await _dates(session, now, exam)
     if op == "progress":

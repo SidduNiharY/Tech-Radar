@@ -9,7 +9,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import Fact, LibraryChapter
-from techradar.jarvis.skill_impl.result import SkillReply
+from techradar.jarvis.skills import SkillResult
 from techradar.voice_live.briefs import SessionBrief
 
 FACTS_MAX = 20
@@ -39,7 +39,7 @@ async def run(
     topic: str,
     minutes: int = 90,
     vault_root: Path | None = None,
-) -> SkillReply:
+) -> SkillResult:
     like = f"%{topic}%"
     facts = (
         (
@@ -75,4 +75,4 @@ async def run(
         "then you explain it back to me, then we practise, and last I summarise it into notes "
         "and cards. Start whenever you are ready."
     )
-    return SkillReply(say=say, practice="explain", brief=brief)
+    return SkillResult(say=say, practice="explain", brief=brief)
