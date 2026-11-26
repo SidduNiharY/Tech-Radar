@@ -9,6 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import MCQ, Flashcard, Plan, QuizAttempt, Revision
 from techradar.exams.final30 import final_30
+from techradar.planner.lines import add_plan_line as add_plan_line
+from techradar.planner.lines import get_plan_lines as get_plan_lines
+from techradar.planner.lines import remove_plan_line as remove_plan_line
+from techradar.planner.lines import study_line as study_line
 from techradar.planner.sessions import Goal, local_date, minutes_by_goal
 
 

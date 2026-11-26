@@ -32,3 +32,12 @@ REFLECTION_SAVE = "reflection_save_job"
 VOICE_QUEUE = "voice"
 ANALYSE_VOICE = "analyse_voice"
 CLEANUP_VOICE = "cleanup_voice_job"
+
+# --- Phase 12: Jarvis ---
+# Served by the main worker (`--queues=...,jarvis`): no separate jarvis container.
+JARVIS_QUEUE = "jarvis"
+JARVIS_TURN = "jarvis_turn"
+JARVIS_SLOW = "jarvis_slow"
+JARVIS_DELIVER = "jarvis_deliver"
+JARVIS_REMEMBER = "jarvis_remember"
+CLEANUP_JARVIS = "cleanup_jarvis_job"
