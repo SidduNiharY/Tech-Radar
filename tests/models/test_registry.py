@@ -251,6 +251,34 @@ async def test_only_latest_change_rolls_back(session: AsyncSession) -> None:
 
 
 @db
+async def test_older_change_with_the_same_tag_serving_is_not_latest(session: AsyncSession) -> None:
+    """4b to 9b, 9b to 4b, 4b to 9b: 9b serves again, but only the third change may roll back."""
+    await _clean(session)
+    ids: list[int] = []
+    for tag in ("qwen3.5:9b", "qwen3.5:4b", "qwen3.5:9b"):
+        test_id = await _passed_test(session, Role.WORKER, tag)
+        r = await set_role_model(
+            session,
+            Role.WORKER,
+            tag,
+            "qwen",
+            test_id=test_id,
+            actor="me",
+            reason="t",
+            installed=ALL_INSTALLED,
+        )
+        assert r.ok and r.change_id is not None
+        ids.append(r.change_id)
+    old = await rollback(session, ids[0], "me")
+    assert not old.ok and "latest" in old.message
+    assert await current_model(session, Role.WORKER) == ("qwen3.5:9b", "qwen")
+    # Undo works as a stack: the third, then the second.
+    assert (await rollback(session, ids[2], "me")).ok
+    assert (await rollback(session, ids[1], "me")).ok
+    assert await current_model(session, Role.WORKER) == ("qwen3.5:9b", "qwen")
+
+
+@db
 async def test_rollback_unknown_change(session: AsyncSession) -> None:
     r = await rollback(session, 999_999_999, "me")
     assert not r.ok

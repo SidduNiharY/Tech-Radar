@@ -104,3 +104,53 @@ def test_session_ids() -> None:
     assert tickets.web_session_id("abcDEF0123456789_-") == "web:abcDEF0123456789_-"
     for bad in (None, "", "short", "x" * 65, "has space 123456789", "tg:12345678901234"):
         assert tickets.web_session_id(bad) is None
+
+
+# --- Phase 10: typed actions (models.change, models.rollback) ---------------------------------
+
+
+class OneRow:
+    """Answers the first lookup (action, args) and fails on any later query: a refusal must
+    come before the ticket is claimed, so the ticket stays unused."""
+
+    def __init__(self, action: str) -> None:
+        self.action = action
+        self.queries = 0
+
+    async def execute(self, *_a: Any, **_k: Any) -> Any:
+        self.queries += 1
+        if self.queries > 1:
+            raise AssertionError("the ticket must not be claimed")
+        row = type("Row", (), {"action": self.action, "args": {"role": "worker"}})()
+        return type("Result", (), {"first": lambda _self: row})()
+
+
+async def _never(_s: Any, _a: Any) -> str:
+    raise AssertionError("must not run")
+
+
+def test_typed_actions_are_never_generic_actions() -> None:
+    assert {"models.change", "models.rollback"} <= tickets.TYPED_ACTIONS
+    assert not tickets.TYPED_ACTIONS & set(ACTIONS)
+
+
+@pytest.mark.parametrize("action", ["models.change", "models.rollback"])
+async def test_generic_confirm_never_runs_a_typed_action(action: str) -> None:
+    """/v1/tickets/confirm and Telegram call run_confirmed without typed=True."""
+    for actions in (ACTIONS, {action: _never}):
+        s = OneRow(action)
+        result = await run_confirmed(s, "a" * 32, "web:x", NOW, actions=actions)  # type: ignore[arg-type]
+        assert result == ("unknown", None) and s.queries == 1
+
+
+async def test_typed_route_never_runs_a_generic_action() -> None:
+    s = OneRow("quarantine.delete")
+    result = await run_confirmed(
+        s,  # type: ignore[arg-type]
+        "a" * 32,
+        "web:x",
+        NOW,
+        actions={"quarantine.delete": _never},
+        typed=True,
+    )
+    assert result == ("unknown", None) and s.queries == 1

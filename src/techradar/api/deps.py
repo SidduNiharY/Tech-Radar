@@ -20,8 +20,9 @@ from fastapi import Path as PathParam
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from techradar.api.resources import Defer, Resources, ollama_ps, read_meminfo
+from techradar.api.resources import Defer, Resources, ollama_ps, ollama_tags, read_meminfo
 from techradar.llm.roles import RoleConfigError, load_roles
+from techradar.models.approved import ApprovedEntry, ApprovedListError, load_approved
 from techradar.settings import SecretError, Settings, get_settings, read_secret
 from techradar.tickets import web_session_id
 
@@ -132,6 +133,24 @@ def get_memory() -> tuple[int, int]:
     return read_meminfo()
 
 
+async def get_installed_tags(request: Request) -> frozenset[str] | None:
+    """Installed Ollama tags (Phase 10), read fresh per request; None when Ollama is away."""
+    return await ollama_tags(app_settings(request).ollama_base_url)
+
+
+def get_approved() -> tuple[ApprovedEntry, ...] | None:
+    """The approved model list; None when it is missing or malformed (routes refuse, 503)."""
+    try:
+        return load_approved()
+    except ApprovedListError:
+        logger.error("infra/models/approved.yaml unavailable or invalid")
+        return None
+
+
+def roles_path() -> Path:
+    return next((p for p in ROLES_PATHS if p.is_file()), ROLES_PATHS[-1])
+
+
 ROLES_PATHS = (Path("/infra/models/roles.yaml"), Path("infra/models/roles.yaml"))
 
 
@@ -167,3 +186,8 @@ DeferJob = Annotated[Defer, Depends(get_defer)]
 Roles = Annotated[dict[str, str], Depends(get_roles)]
 LoadedModels = Annotated[list[dict[str, Any]], Depends(get_loaded_models)]
 Memory = Annotated[tuple[int, int], Depends(get_memory)]
+# Phase 10 models admin.
+Caller = Annotated[str, Depends(require_caller)]  # the owner login (cached per request)
+InstalledTags = Annotated[frozenset[str] | None, Depends(get_installed_tags)]
+Approved = Annotated[tuple[ApprovedEntry, ...] | None, Depends(get_approved)]
+RolesPath = Annotated[Path, Depends(roles_path)]

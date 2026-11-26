@@ -7,13 +7,11 @@ registry row, the `model_changes` row and an `audit_log` row, and send `NOTIFY m
 They never pull or load a model and never talk to Ollama: the caller passes in the set of
 installed tags.
 
-WIRING(claude, Opus, later): the parts that change what the system runs are not built here:
-  - the owner's typed confirmation `"<role>:<tag>"` and the one-time ticket (`models.change`,
-    `models.rollback`; SEC-56, phase 4 Task 2b),
-  - the API routes and the admin screen (Task 5),
-  - reading `/api/tags` to build `installed`, and `make pull-approved` (Task 2),
-  - the worker `LISTEN model_changed` that rebuilds its router from `load_roles_from_db`.
-Until those exist nothing calls `set_role_model`, so no running model changes.
+Who calls them: only `models/switch.py`, run by a confirmed one-time ticket (`models.change`,
+`models.rollback`; SEC-56) after the owner typed `"<role>:<tag>"` on the admin routes
+(api/routes/models_admin.py). The switch also checks the approved list and reads `installed`
+from Ollama's `/api/tags`. The worker rebuilds its role router on `NOTIFY model_changed`
+(models/live.py). Pulls are owner-run only (`make pull-approved`).
 """
 
 from __future__ import annotations
@@ -57,7 +55,7 @@ async def current_model(
     return seed.ollama_tag, seed.family
 
 
-async def _family_conflict(
+async def family_conflict(
     session: AsyncSession, role: Role, family: str, fallback: Path
 ) -> str | None:
     """The independent-checker rule: worker and checker must not share a family."""
@@ -136,7 +134,7 @@ async def set_role_model(
             return _refuse(refusal)
 
     # 3. the family rule
-    conflict = await _family_conflict(session, role, family, fallback)
+    conflict = await family_conflict(session, role, family, fallback)
     if conflict is not None:
         return _refuse(conflict)
 
@@ -172,8 +170,18 @@ async def set_role_model(
 async def rollback(
     session: AsyncSession, change_id: int, actor: str, fallback: Path = DEFAULT_ROLES_PATH
 ) -> ChangeResult:
-    """Undo the latest change of a role: restore the old tag and mark the change rolled back."""
-    change = await session.get(ModelChange, change_id)
+    """Undo the latest change of a role: restore the old tag and mark the change rolled back.
+
+    "Latest" is strict: the newest change of the role that is not rolled back yet, and the
+    role still runs its new tag. An older change whose new tag happens to be serving again
+    (A to B, B to C, C to B) cannot be rolled back. The change row is locked first, so two
+    rollbacks of one change cannot both pass.
+    """
+    change = (
+        await session.execute(
+            select(ModelChange).where(ModelChange.id == change_id).with_for_update()
+        )
+    ).scalar_one_or_none()
     if change is None:
         return _refuse("No such change")
     if change.rolled_back:
@@ -182,14 +190,20 @@ async def rollback(
         return _refuse("An actor is required")
 
     role = Role(change.role)
+    latest = await session.scalar(
+        select(ModelChange.id)
+        .where(ModelChange.role == role.value, ModelChange.rolled_back.is_(False))
+        .order_by(ModelChange.id.desc())
+        .limit(1)
+    )
     tag, _ = await current_model(session, role, fallback)
-    if tag != change.new_tag:
+    if latest != change.id or tag != change.new_tag:
         return _refuse("Only the latest change of a role can be rolled back")
 
     old_family = change.old_family
     if old_family is None:
         return _refuse("This change has no recorded family to restore")
-    conflict = await _family_conflict(session, role, old_family, fallback)
+    conflict = await family_conflict(session, role, old_family, fallback)
     if conflict is not None:
         return _refuse(conflict)
 
