@@ -16,10 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
-from techradar.db.models import Outbox
+from techradar.db.models import Outbox, StudyGroup
+from techradar.group.group import GROUP_MESSAGE_KINDS
 
 logger = logging.getLogger(__name__)
 
+MAX_ATTEMPTS = 5
 _CALLBACK_PATTERN = re.compile(r"^[a-z_]{1,20}(:[0-9]{1,12}){1,2}$")
 
 
@@ -52,7 +54,7 @@ async def enqueue_message(
     *,
     purpose: str,
     buttons: list[list[Button]] | None = None,
-    kind: Literal["text", "voice", "document"] = "text",
+    kind: Literal["text", "voice", "document", "poll"] = "text",
     file_path: str | None = None,
     ref_id: int | None = None,
 ) -> int:
@@ -91,6 +93,54 @@ def voice_file(file_path: str | None, voice_out: Path | None) -> Path | None:
     return path
 
 
+def may_send(msg: Outbox, owner_id: int | None, approved_groups: frozenset[int]) -> bool:
+    """The outbox's privacy check (SEC-26), applied to every row before it is sent.
+
+    The owner's chat gets anything but a poll. Any other chat must be an approved study group
+    (`approved_groups`, empty while group mode is off), and then only a `GROUP_MESSAGE_KINDS`
+    message: a plain text with no buttons, or a quiz poll. So a row that names a group by
+    mistake can never carry the owner's notes, answers, library, review items or predictions.
+    Without an `owner_id`, group messages and polls are never sent.
+    """
+    if owner_id is None:
+        return msg.purpose not in GROUP_MESSAGE_KINDS and msg.kind != "poll"
+    if msg.chat_id == owner_id:
+        return msg.kind != "poll"
+    if msg.chat_id not in approved_groups or msg.purpose not in GROUP_MESSAGE_KINDS:
+        return False
+    if msg.buttons:
+        return False
+    return msg.kind == ("poll" if msg.purpose == "quiz_poll" else "text")
+
+
+async def _approved_groups(session: AsyncSession) -> frozenset[int]:
+    rows = await session.scalars(select(StudyGroup.chat_id).where(StudyGroup.status == "approved"))
+    return frozenset(int(r) for r in rows)
+
+
+async def _deliver_poll(bot: Any, session: AsyncSession, msg: Outbox) -> Any:
+    """A group quiz poll, built from its MCQ at send time and recorded for its answers."""
+    from techradar.group.store import group_mcq, poll_spec, record_poll  # import cycle
+
+    mcq = await group_mcq(session, msg.ref_id) if msg.ref_id is not None else None
+    spec = poll_spec(mcq) if mcq is not None else None
+    if mcq is None or spec is None:
+        raise ValueError("the quiz poll's MCQ is gone or may not go to a group")
+    sent = await bot.send_poll(
+        chat_id=msg.chat_id,
+        question=spec.question,
+        options=spec.options,
+        type="quiz",
+        is_anonymous=False,
+        correct_option_id=spec.correct_option_id,
+        explanation=spec.explanation or None,
+    )
+    poll_id = getattr(getattr(sent, "poll", None), "id", None)
+    if poll_id:
+        await record_poll(session, str(poll_id), mcq.id, msg.chat_id)
+    return sent
+
+
 async def _deliver(bot: Any, msg: Outbox, reply_markup: Any, voice_out: Path | None) -> Any:
     if msg.kind == "voice":
         path = voice_file(msg.file_path, voice_out)
@@ -114,23 +164,35 @@ async def send_pending(
     *,
     limit: int = 20,
     voice_out: Path | None = None,
+    owner_id: int | None = None,
+    groups_on: bool = False,
 ) -> int:
     """Send up to limit pending outbox messages via Telegram.
 
-    `voice_out` is the only folder a `voice` message may be sent from (Phase 6).
+    `voice_out` is the only folder a `voice` message may be sent from (Phase 6). Every row
+    passes `may_send` first (Phase 9); a row it refuses is never retried. `groups_on` stays
+    False until the bot has checked privacy mode and the group salt.
     """
     sent_count = 0
     async with session_factory() as session:
         stmt = (
             select(Outbox)
-            .where(Outbox.sent_at.is_(None), Outbox.attempts < 5)
+            .where(Outbox.sent_at.is_(None), Outbox.attempts < MAX_ATTEMPTS)
             .order_by(Outbox.id.asc())
             .limit(limit)
         )
         res = await session.execute(stmt)
         messages = list(res.scalars().all())
+        approved: frozenset[int] = frozenset()
+        if groups_on and owner_id is not None and any(m.chat_id != owner_id for m in messages):
+            approved = await _approved_groups(session)
 
         for msg in messages:
+            if not may_send(msg, owner_id, approved):
+                msg.attempts = MAX_ATTEMPTS
+                msg.last_error = "refused: not for this chat"
+                logger.warning("outbox message %d refused for chat %s", msg.id, msg.chat_id)
+                continue
             try:
                 reply_markup = None
                 if msg.buttons:
@@ -140,7 +202,10 @@ async def send_pending(
                     ]
                     reply_markup = InlineKeyboardMarkup(keyboard)
 
-                sent = await _deliver(bot, msg, reply_markup, voice_out)
+                if msg.kind == "poll":
+                    sent = await _deliver_poll(bot, session, msg)
+                else:
+                    sent = await _deliver(bot, msg, reply_markup, voice_out)
                 msg.sent_at = datetime.now(UTC)
                 msg.sent_message_id = getattr(sent, "message_id", 1)
                 sent_count += 1

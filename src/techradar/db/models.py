@@ -1310,6 +1310,33 @@ class TopicSource(Base):
 # --- Phase 9: live voice and study group ---
 
 
+class StudyGroup(Base):
+    """The study group allowlist (Phase 9 Task 2, SEC-26).
+
+    A row is written only when the owner adds the bot to a group (`pending`); it becomes
+    `approved` only by the owner's own tap or command. A group can never add itself.
+    """
+
+    __tablename__ = "study_groups"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','approved')", name="ck_study_groups_status"),
+        CheckConstraint("chat_id < 0", name="ck_study_groups_group_chat"),
+        UniqueConstraint("chat_id", name="uq_study_groups_chat_id"),
+        {"schema": "techradar"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    title: Mapped[str] = mapped_column(String(64), server_default="", default="", nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, server_default="pending", default="pending", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class GroupMember(Base):
     """Study group members identified by hashed salt for privacy."""
 
@@ -1324,7 +1351,10 @@ class GroupPoll(Base):
     """Quiz polls sent to allowed study groups."""
 
     __tablename__ = "group_polls"
-    __table_args__ = {"schema": "techradar"}
+    __table_args__ = (
+        Index("ix_group_polls_group_sent", "group_id", "sent_at"),
+        {"schema": "techradar"},
+    )
 
     poll_id: Mapped[str] = mapped_column(Text, primary_key=True)
     mcq_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
