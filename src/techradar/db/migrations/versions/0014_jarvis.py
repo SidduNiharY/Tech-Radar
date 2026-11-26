@@ -143,6 +143,11 @@ def upgrade() -> None:
     # The lease is one row that is updated, never inserted (Task 5): start it free.
     op.execute("INSERT INTO techradar.gpu_lease (id) VALUES (1)")
 
+    # Conversation memory is owner-only (SEC-50, Task 10): only tr_app (the API's write routes and
+    # the worker) reads turns. The default privileges give every new table to tr_ro, which the
+    # GET routes and RAG use, so take it back, as 0006 does for pending_actions.
+    op.execute(f"REVOKE ALL ON {SCHEMA}.jarvis_turns FROM tr_ro;")
+
 
 def downgrade() -> None:
     for table in reversed(NEW_TABLES):

@@ -6,6 +6,7 @@ The API stores my turn and queues this job; the job:
 2. a lone "yes" or "no" never confirms anything here (only `/confirm` does): it cancels the
    session's open ticket, if any, and gets `NOTHING_PENDING`; any other turn also cancels it
    first (a new request replaces the old one, SEC-56);
+   "remember this" proposes the `jarvis.remember` write (Task 10) without the router;
 3. builds the `TurnContext` from the last Jarvis turn (two plain values, never its text);
 4. runs `route` on my words only, then `execute`; `None` from `route` gets `CANT`;
 5. creates a voice ticket for a pending write (`ticket_for`);
@@ -27,6 +28,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import JarvisSession, JarvisTurn
+from techradar.jarvis.memory import is_remember, remember_write
 from techradar.jarvis.router import route
 from techradar.jarvis.skill_impl.ask import Answerer
 from techradar.jarvis.skills import CANT, MAX_LIST, Skill, SkillResult, TurnContext
@@ -148,6 +150,8 @@ async def run_turn(session: AsyncSession, turn_id: int, deps: TurnDeps, now: dat
     skill: Skill | None = None
     if heard(mine.text) != "other":
         result = SkillResult(say=NOTHING_PENDING)
+    elif is_remember(mine.text):  # Task 10: a fixed phrase, no router, and a write
+        result = await remember_write(session, sid, before=turn_id)
     else:
         call = await route(deps.completer, mine.text, await turn_context(session, sid))
         if call is None:

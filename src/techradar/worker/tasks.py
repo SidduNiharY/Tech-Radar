@@ -44,6 +44,7 @@ from techradar.feedback.report import run_weekly_report
 from techradar.feedback.search_tuning import run_tune_books
 from techradar.fetcher.owner import OWNER_FILE_REPLIES, intake_link, take_owner_file
 from techradar.jarvis.greeting import run_prepare_greeting
+from techradar.jarvis.memory import cleanup_jarvis, run_remember
 from techradar.jarvis.slow import DELIVER_AFTER_S, run_deliver, run_slow
 from techradar.jarvis.turn import TurnDeps, run_turn
 from techradar.library.inbox import load_limits, plan_library_intake
@@ -99,11 +100,13 @@ from techradar.worker.ask_flow import run_ask, run_night_ask, run_web_ask, valid
 from techradar.worker.names import (
     ANALYSE_VOICE,
     CARDS,
+    CLEANUP_JARVIS,
     CLEANUP_VOICE,
     ESSAY_REPLY,
     GRAMMAR_SET,
     JARVIS_DELIVER,
     JARVIS_QUEUE,
+    JARVIS_REMEMBER,
     JARVIS_SLOW,
     JARVIS_TURN,
     MAKE_CHAPTER_CARDS,
@@ -1300,6 +1303,27 @@ async def jarvis_slow(turn_id: int, doc_id: int | None = None) -> None:
             vault_root=settings.data_dir / "vault",
         )
         await session.commit()
+
+
+@app.task(queue=JARVIS_QUEUE, name=JARVIS_REMEMBER)
+async def jarvis_remember(session_id: int) -> None:
+    """After my yes to "remember this": write the kept turns to the vault (Task 10)."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        await run_remember(
+            session, session_id, settings.data_dir / "vault", datetime.now(UTC), settings.tz
+        )
+
+
+@app.periodic(cron="7 * * * *")
+@app.task(queue="io", queueing_lock="cleanup_jarvis_queued", name=CLEANUP_JARVIS)
+async def cleanup_jarvis_job(timestamp: int | None = None) -> None:  # periodic: gets timestamp=
+    """Hourly: turns older than 24 hours go unless kept; ended empty sessions go (SEC-50)."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        gone = await cleanup_jarvis(session, datetime.now(UTC))
+        await session.commit()
+    logger.info("jarvis cleanup: %d turns deleted", gone)
 
 
 @app.task(queue=JARVIS_QUEUE, name=JARVIS_DELIVER)

@@ -65,6 +65,22 @@ async def test_write_status_must_be_known(session: AsyncSession):
         await session.flush()
 
 
+async def test_read_only_role_cannot_read_turns(db_settings):
+    """Conversation memory is owner-only: tr_ro (GET routes, RAG) cannot select turns."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    from techradar.db.engine import make_engine
+
+    engine = make_engine("ro", db_settings)
+    try:
+        async with engine.connect() as conn:
+            with pytest.raises(DBAPIError):
+                await conn.execute(text("SELECT text FROM techradar.jarvis_turns LIMIT 1"))
+    finally:
+        await engine.dispose()
+
+
 async def test_ticket_ids_are_bigint(session: AsyncSession):
     sess = JarvisSession(device="phone")
     session.add(sess)
