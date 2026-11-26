@@ -1105,18 +1105,35 @@ class EconSeries(Base):
 
 
 class FactCheck(Base):
-    """Claim extraction, verification verdict and evidence."""
+    """One owner /check or forward: claims, code verdicts and evidence (Phase 7 Task 8).
+
+    Saved to the vault only after the owner's tap (`approved_at`), never before (D18).
+    """
 
     __tablename__ = "fact_checks"
-    __table_args__ = {"schema": "techradar"}
+    __table_args__ = (
+        CheckConstraint("char_length(text) <= 4000", name="ck_fact_checks_text_len"),
+        CheckConstraint("nonce BETWEEN 1 AND 999999999999", name="ck_fact_checks_nonce"),
+        CheckConstraint(
+            "saved_path IS NULL OR approved_at IS NOT NULL",
+            name="ck_fact_checks_saved_needs_approval",
+        ),
+        {"schema": "techradar"},
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     claims: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
     verdicts: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    flags: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default="{}", default=list, nullable=False
+    )
+    nonce: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     saved_path: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

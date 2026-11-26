@@ -17,6 +17,7 @@ from telegram import (
     Document,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    MessageOrigin,
     Update,
     VideoNote,
     Voice,
@@ -40,6 +41,7 @@ from techradar.bot.english_commands import (
     handle_story,
     story_is_open,
 )
+from techradar.bot.factcheck_command import handle_check
 from techradar.bot.improvements_command import handle_fix, handle_improvements
 from techradar.bot.intake import (
     NOT_SAVED_REPLY,
@@ -168,6 +170,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             frozenset({reply_id}) if prediction_id and reply_id else frozenset()
         ),
         story_open=story_open,
+        # Phase 7 Task 8: a forward (someone else's words) is only ever fact-checked
+        forwarded=isinstance(getattr(update.message, "forward_origin", None), MessageOrigin),
     )
 
     if routed.action == "ignore":
@@ -284,6 +288,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if routed.action == "predict":
         today = datetime.now(ZoneInfo(settings.tz)).date()
         await handle_predict(update, context.application.bot_data, routed.arg, today=today)
+        return
+
+    # --- Phase 7 Task 8: /check and forwards (the router allows the owner's own chat only) ---
+    if routed.action == "check":
+        if not is_owner_message(update, settings.telegram_owner_chat_id):
+            return
+        await handle_check(update, context.application.bot_data, routed.arg)
         return
 
     if routed.action == "prediction_reply" and prediction_id is not None:

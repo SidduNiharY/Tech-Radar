@@ -114,21 +114,34 @@ def upgrade() -> None:
         schema=SCHEMA,
     )
 
-    # 6. fact_checks
+    # 6. fact_checks (Task 8). One row per /check or forward from the owner. Nothing is saved
+    # to the vault until the owner taps `save_check:<id>:<nonce>` (D18), and the table itself
+    # refuses a saved path without an approval.
     op.create_table(
         "fact_checks",
         sa.Column("id", sa.BigInteger(), sa.Identity(), nullable=False),
+        sa.Column("chat_id", sa.BigInteger(), nullable=False),
         sa.Column("text", sa.Text(), nullable=False),
         sa.Column("claims", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("verdicts", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("flags", postgresql.ARRAY(sa.Text()), server_default="{}", nullable=False),
+        # Random and shown only on the owner's button: an id alone approves nothing.
+        sa.Column("nonce", sa.BigInteger(), nullable=False),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
             nullable=False,
         ),
+        sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("saved_path", sa.Text(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
+        sa.CheckConstraint("char_length(text) <= 4000", name="ck_fact_checks_text_len"),
+        sa.CheckConstraint("nonce BETWEEN 1 AND 999999999999", name="ck_fact_checks_nonce"),
+        sa.CheckConstraint(
+            "saved_path IS NULL OR approved_at IS NOT NULL",
+            name="ck_fact_checks_saved_needs_approval",
+        ),
         schema=SCHEMA,
     )
 

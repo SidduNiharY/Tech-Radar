@@ -22,6 +22,9 @@ NIGHT_QUEUE = "night"
 
 # --- Phase 7 ---
 PREDICTIONS_SYNC = "predictions_sync_job"
+# Task 8: the bot defers the check (queue llm) and, after the owner's tap, the save (queue io).
+FACT_CHECK = "fact_check_job"
+SAVE_CHECK = "save_check_job"
 
 # --- Phase 6: English practice ---
 POLISH = "polish_job"
