@@ -26,6 +26,8 @@ SRC = Path(__file__).resolve().parents[2] / "src"
         "techradar.bot.voice_callbacks",
         "techradar.bot.main",  # the bot process itself must start in its image
         "techradar.bot.callbacks",
+        "techradar.bot.factcheck_command",  # Phase 7 Task 8: /check and the save button
+        "techradar.world.factcheck",
     ],
 )
 def test_intake_modules_import_without_worker_packages(module: str) -> None:

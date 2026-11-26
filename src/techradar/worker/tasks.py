@@ -97,6 +97,7 @@ from techradar.worker.names import (
     CARDS,
     CLEANUP_VOICE,
     ESSAY_REPLY,
+    FACT_CHECK,
     GRAMMAR_SET,
     MAKE_CHAPTER_CARDS,
     MISTAKES_PAGE,
@@ -107,10 +108,12 @@ from techradar.worker.names import (
     PREDICTIONS_SYNC,
     QUIZ,
     REFLECTION_SAVE,
+    SAVE_CHECK,
     SAVE_TAKE,
     VOICE_QUEUE,
 )
 from techradar.world.econ import collect_official, load_official_domains
+from techradar.world.factcheck import run_check, save_check
 from techradar.world.predictions import run_prediction_reminder, sync_predictions_vault
 
 logger = logging.getLogger(__name__)
@@ -1115,6 +1118,46 @@ async def predictions_sync_job() -> None:
     session_factory = make_session_factory("app", settings)
     async with session_factory() as session:
         await sync_predictions_vault(session, settings.data_dir / "vault", settings.tz)
+
+
+# --- Phase 7 Task 8: the forward fact-checker -------------------------------------------------
+
+
+@app.task(queue="llm", name=FACT_CHECK)
+async def fact_check_job(text: str, chat_id: int) -> None:
+    """Check a /check or forward from the owner and send the verdict with a Save button.
+
+    `run_check` refuses any chat but the owner's. Web search is not wired (WIRING(owner) in
+    world/factcheck.py): the check uses only verified local notes and says so.
+    """
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        await run_check(
+            session,
+            text,
+            chat_id=chat_id,
+            deps=get_rag_deps(),
+            now=datetime.now(UTC),
+            searcher=None,
+        )
+        await session.commit()
+
+
+@app.task(queue="io", name=SAVE_CHECK)
+async def save_check_job(check_id: int) -> None:
+    """Write an approved check to the vault once (the owner tapped Save; the bot has no vault)."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        rel = await save_check(session, check_id, settings.data_dir / "vault", now=_local_now())
+        if rel is not None:
+            await enqueue_message(
+                session,
+                chat_id=settings.telegram_owner_chat_id,
+                text=f"Saved: {rel}",
+                purpose="fact_check_saved",
+                ref_id=check_id,
+            )
+        await session.commit()
 
 
 @app.periodic(cron="0 3 * * *")  # daily, 08:30 IST

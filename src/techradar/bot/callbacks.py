@@ -15,6 +15,7 @@ from telegram.ext import ContextTypes
 
 from techradar.bot.book_ask import chapters_listing, valid_id
 from techradar.bot.drill import answer_drill
+from techradar.bot.factcheck_command import handle_save_check
 from techradar.bot.feedback_callbacks import (
     REPORT_ACTIONS,
     handle_feedback_callback,
@@ -40,6 +41,7 @@ from techradar.messaging.outbox import parse_callback
 from techradar.profile.setup import setup_mode
 from techradar.tickets import create_ticket, run_confirmed, tg_session_id, token_for
 from techradar.worker.names import SAVE_ANSWER
+from techradar.world.factcheck import SAVE_ACTION
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +133,11 @@ async def handle_callback_query(
                 await handle_outcome_button(query, context.application.bot_data, args[0], args[1])
         else:
             await query.answer("Invalid request.")
+        return
+
+    # --- Phase 7 Task 8: `save_check:<id>:<nonce>` under a fact check (D18) ---
+    if action == SAVE_ACTION:
+        await handle_save_check(query, context.application.bot_data, args)
         return
 
     # --- Phase 6: `keep_voice:<id>` under a voice report ---

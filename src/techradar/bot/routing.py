@@ -28,6 +28,7 @@ Action = Literal[
     "predict",
     "prediction_reply",
     "econ",
+    "check",  # Task 8: /check and forwards
     "ignore",
     # --- Phase 5 ---
     "study",
@@ -68,6 +69,7 @@ def route_update(
     reply_to_ref: int | None = None,
     prediction_message_ids: Set[int] = frozenset(),
     story_open: bool = False,
+    forwarded: bool = False,
 ) -> Routed:
     """Route an incoming Telegram message.
 
@@ -99,6 +101,9 @@ def route_update(
         Routed("essay_reply" | "reflection_reply", text) for a plain reply from the owner's
             own chat to the essay or reflection prompt; Routed("story_reply", text) for a plain
             message while a /story draft is open (Phase 6)
+        Routed("check", arg) for /check from the owner's own chat only, and for any forwarded
+            text there (`forwarded`): a forward is checked, never run as a command, a link or a
+            paste; a forward anywhere else is ignored (Phase 7 Task 8)
 
     Order: commands first, then replies to a message we sent and an open /story draft, and
     only then a bare link or a pasted text, so a long reply is never taken for a paste.
@@ -111,6 +116,11 @@ def route_update(
         return Routed("ignore")
 
     cleaned = text.strip()
+
+    # --- Phase 7 Task 8: someone else's words, forwarded. First of all, so a forwarded
+    # "/quarantine" or link is text to check, never a command or an intake (SEC-26). ---
+    if forwarded:
+        return Routed("check", cleaned) if chat_id == owner_id else Routed("ignore")
 
     # --- Phase 7: predictions log (the owner's own chat only, never a study group) ---
     if (
@@ -151,6 +161,10 @@ def route_update(
         if chat_id != owner_id:
             return Routed("ignore")
         return Routed("econ", cleaned[len(words[0]) :].strip())
+    if cmd == "/check":  # --- Phase 7 Task 8: the owner's own fact checks ---
+        if chat_id != owner_id:
+            return Routed("ignore")
+        return Routed("check", cleaned[len(words[0]) :].strip())
     if cmd == "/predict":  # --- Phase 7 ---
         if chat_id != owner_id:
             return Routed("ignore")

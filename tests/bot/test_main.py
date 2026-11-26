@@ -6,12 +6,13 @@ SEC: SEC-14, SEC-26.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from telegram import InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup, MessageOriginHiddenUser
 
 from techradar.bot import main as bot_main
 from techradar.messaging.outbox import Button
@@ -120,3 +121,42 @@ async def test_post_init_wires_the_quarantine_dependencies(
     assert application.bot_data["owner_id"] == OWNER
     assert application.bot_data["tz"] == "Asia/Kolkata"
     assert "release_gate" not in application.bot_data  # the bot never gates files itself
+
+
+# --- Phase 7 Task 8: a forward is only ever fact-checked -------------------------------------
+
+
+def _forward(update: MagicMock, sender: int) -> None:
+    update.message.forward_origin = MessageOriginHiddenUser(datetime.now(UTC), "Someone")
+    update.effective_user.id = sender
+
+
+async def test_a_forwarded_command_is_checked_not_run(monkeypatch) -> None:
+    listing, check = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(bot_main, "quarantine_listing", listing)
+    monkeypatch.setattr(bot_main, "handle_check", check)
+    update, context, _opened, _session = _update(OWNER, "/quarantine")
+    _forward(update, OWNER)
+    await bot_main.handle_message(update, context)
+    listing.assert_not_awaited()
+    check.assert_awaited_once()
+    assert check.await_args.args[2] == "/quarantine"
+
+
+async def test_a_forward_sent_by_someone_else_is_ignored(monkeypatch) -> None:
+    check = AsyncMock()
+    monkeypatch.setattr(bot_main, "handle_check", check)
+    update, context, _opened, _session = _update(OWNER, "RBI cut rates")
+    _forward(update, 7)  # the owner's chat id, but another sender
+    await bot_main.handle_message(update, context)
+    check.assert_not_awaited()
+    update.message.reply_text.assert_not_awaited()
+
+
+async def test_non_owner_check_gets_no_reply(monkeypatch) -> None:
+    check = AsyncMock()
+    monkeypatch.setattr(bot_main, "handle_check", check)
+    update, context, _opened, _session = _update(7, "/check RBI cut rates")
+    await bot_main.handle_message(update, context)
+    check.assert_not_awaited()
+    update.message.reply_text.assert_not_awaited()
