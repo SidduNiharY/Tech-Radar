@@ -49,7 +49,7 @@ from techradar.library.jobs import collect_bulk_results, plan_doc, resume_all
 from techradar.library.quarantine import purge_deleted_held_docs
 from techradar.library.summaries import summarize_doc
 from techradar.llm.litellm import LiteLLMCompleter, LiteLLMEmbedder
-from techradar.llm.roles import Role, load_roles
+from techradar.llm.roles import Role
 from techradar.messaging.outbox import enqueue_message
 from techradar.night.chains import run_chains
 from techradar.night.deep_dive import run_deep_dive
@@ -92,6 +92,7 @@ from techradar.voice.practice_time import run_english_reminder
 from techradar.voice.retention import cleanup_voice, mark_voice_unavailable
 from techradar.worker.app import app
 from techradar.worker.ask_flow import run_ask, run_night_ask, run_web_ask, valid_ask_args
+from techradar.worker.live_roles import live_roles
 from techradar.worker.names import (
     ANALYSE_VOICE,
     CARDS,
@@ -126,7 +127,7 @@ def _get_settings() -> Settings:
 def get_pipeline_deps() -> PipelineDeps:
     """Build default pipeline dependencies from system settings and local models."""
     settings = _get_settings()
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     completer = LiteLLMCompleter(roles, "http://ollama:11434")
     embedder = LiteLLMEmbedder(roles, "http://ollama:11434")
     session_factory = make_session_factory("app", settings)
@@ -187,7 +188,7 @@ async def retention() -> None:
 def get_index_deps() -> IndexDeps:
     """Build default RAG index dependencies from settings and embedder."""
     settings = _get_settings()
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     embedder = LiteLLMEmbedder(roles, "http://ollama:11434")
     session_factory = make_session_factory("app", settings)
 
@@ -259,7 +260,7 @@ async def index_sync(timestamp: int | None = None) -> None:  # periodic: gets ti
 def get_rag_deps() -> RagDeps:
     """Build default RAG dependencies for question answering."""
     settings = _get_settings()
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     completer = LiteLLMCompleter(roles, "http://ollama:11434")
     embedder = LiteLLMEmbedder(roles, "http://ollama:11434")
     ro_session_factory = make_session_factory("ro", settings)
@@ -559,7 +560,7 @@ async def summarize_chapters_job(doc_id: int) -> None:
     def in_window() -> bool:
         return in_night_window(datetime.now(UTC).astimezone(zone), start, end)
 
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     completer = LiteLLMCompleter(roles, "http://ollama:11434")
     session_factory = make_session_factory("app", settings)
     async with session_factory() as session:
@@ -682,7 +683,7 @@ async def syllabus_sync_job(timestamp: int | None = None) -> None:
 
 def _exam_models() -> tuple[LiteLLMCompleter, LiteLLMEmbedder]:
     """The local worker/checker models and the embedder (never a cloud model)."""
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     return LiteLLMCompleter(roles, "http://ollama:11434"), LiteLLMEmbedder(
         roles, "http://ollama:11434"
     )
@@ -807,7 +808,7 @@ async def save_take_job(briefing_id: int, text: str) -> None:
 
 def _completer() -> LiteLLMCompleter:
     """The local models: worker and checker families come from infra/models/roles.yaml."""
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     return LiteLLMCompleter(roles, "http://ollama:11434")
 
 
@@ -1161,7 +1162,7 @@ async def bench_job(role: str, tag: str) -> None:
     from techradar.rag.answer import answer_question
 
     settings = _get_settings()
-    base_roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    base_roles = live_roles()
     bench_role = BenchRole(role)
 
     def completer_for(r: BenchRole, candidate: str) -> LiteLLMCompleter:
