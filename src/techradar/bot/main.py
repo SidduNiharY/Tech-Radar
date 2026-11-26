@@ -337,14 +337,9 @@ async def post_init(application: Application) -> None:
     # --- Phase 5 --- (/skill edits skills/<name>.md; the vault must be writable in `bot`)
     application.bot_data["vault_root"] = settings.data_dir / "vault"
     application.bot_data["tz"] = settings.tz  # Phase 8: the day a drill question belongs to
-    # Phase 8: `mock` scorecards are stored in raw/ with a parse job.
-    # WIRING(claude): compose gives the bot no raw/ or parse-jobs/ mount (Phase 3 Task 3 kept
-    # the bot to its own drop folder data/telegram-in), so mock intake should go through
-    # telegram-in and a worker job like owner_file does.
-    application.bot_data.setdefault("raw_dir", settings.data_dir / "raw")
-    application.bot_data.setdefault("jobs_dir", settings.data_dir / "parse-jobs")
     # --- Phase 3 Task 3: the bot's private drop folder for owner PDFs and pasted notes. The
     # worker's owner_file job moves them into raw/; the bot never mounts raw/ or parse-jobs/.
+    # Phase 8 `mock` scorecards use its `mock/` subfolder and the worker's owner_mock job.
     application.bot_data["owner_in_dir"] = settings.data_dir / "telegram-in"
     # --- Phase 6 Task 1: voice notes are saved in data/voice/in (the bot's only voice mount)
     application.bot_data["voice_dir"] = settings.data_dir / "voice"

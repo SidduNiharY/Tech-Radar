@@ -1206,6 +1206,34 @@ class MockResult(Base):
     )
 
 
+class MockJob(Base):
+    """A `mock` scorecard parse job the worker queued (Phase 8 Task 5, migration 0015).
+
+    Written by the worker's `owner_mock` job and committed before the parse job file exists;
+    the mock collector answers only a result whose job id, purpose and kind match an open row,
+    and settles the row in the same transaction, so a forged or replayed result is refused.
+    """
+
+    __tablename__ = "mock_jobs"
+    __table_args__ = (
+        UniqueConstraint("job_id", name="uq_mock_jobs_job_id"),
+        CheckConstraint("job_id ~ '^[0-9a-f]{32}$'", name="ck_mock_jobs_job_id"),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_mock_jobs_sha256"),
+        CheckConstraint("purpose = 'mock'", name="ck_mock_jobs_purpose"),
+        CheckConstraint("kind IN ('image','pdf')", name="ck_mock_jobs_kind"),
+        {"schema": "techradar"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    job_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_name: Mapped[str] = mapped_column(Text, nullable=False)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Cutoff(Base):
     """Official qualification thresholds by exam year, tier and category."""
 

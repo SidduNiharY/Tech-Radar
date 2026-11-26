@@ -145,3 +145,20 @@ def test_remove_if_same_removes_only_the_checked_inode(tmp_path: Path) -> None:
     _data, st = read_private(tmp_path, write_private(tmp_path, PDF + b"2", "pdf"), 1000)
     remove_if_same(tmp_path, hashlib.sha256(PDF + b"2").hexdigest() + ".pdf", st)
     assert not (tmp_path / (hashlib.sha256(PDF + b"2").hexdigest() + ".pdf")).exists()
+
+
+@pytest.mark.parametrize("ext", ["png", "jpg"])
+def test_mock_screenshots_are_hash_named_too(tmp_path: Path, ext: str) -> None:
+    # Phase 8 Task 5: the bot drops `mock` scorecards as <sha256>.png / .jpg.
+    name = write_private(tmp_path, b"\x89PNG\r\n\x1a\n" + b"x" * 50, ext)  # type: ignore[arg-type]
+    assert name.endswith(f".{ext}")
+    data, _st = read_private(tmp_path, name, max_bytes=1000)
+    assert data.startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize("ext", ["jpeg", "PNG", "gif", "svg"])
+def test_other_image_names_are_still_refused(tmp_path: Path, ext: str) -> None:
+    with pytest.raises(ValueError):
+        write_private(tmp_path, PDF, ext)  # type: ignore[arg-type]
+    with pytest.raises(UnsafeFile, match="not a hash name"):
+        read_private(tmp_path, "a" * 64 + f".{ext}", max_bytes=1000)
