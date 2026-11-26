@@ -42,6 +42,7 @@ from techradar.feedback.pairs import run_pair
 from techradar.feedback.report import run_weekly_report
 from techradar.feedback.search_tuning import run_tune_books
 from techradar.fetcher.owner import OWNER_FILE_REPLIES, intake_link, take_owner_file
+from techradar.group.store import run_group_gd_topic, run_group_leaderboard, run_group_quiz
 from techradar.jarvis.greeting import run_prepare_greeting
 from techradar.library.inbox import load_limits, plan_library_intake
 from techradar.library.index import index_library_chapter
@@ -1636,3 +1637,41 @@ async def _defer_pair(question: str, doc_id: int | None) -> None:
 # is, call `regression_refusal(bench_metrics)` (feedback/regression.py) for the roles worker,
 # checker and night, and add `regression_metrics(await run_regression(..., older_than_days=7))`
 # to the candidate's bench run (models/bench.py).
+
+
+# --- Phase 9: study groups (Task 2) ---------------------------------------------------
+# The worker only queues group messages (group/store.py: approved groups and group message
+# kinds only); the bot's outbox checks every row again before sending (outbox.may_send).
+
+
+@app.periodic(cron="30 12 * * *")  # daily 18:00 Asia/Kolkata
+@app.task(queue="io", queueing_lock="group_quiz_queued", name="group_quiz_job")
+async def group_quiz_job(timestamp: int | None = None) -> None:  # periodic: gets timestamp=
+    """One quiz poll (a verified-fact MCQ) for every approved study group."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        queued = await run_group_quiz(session)
+        await session.commit()
+    logger.info("group quiz polls queued: %d", queued)
+
+
+@app.periodic(cron="30 14 * * 6")  # Saturday 20:00 Asia/Kolkata
+@app.task(queue="io", queueing_lock="group_leaderboard_queued", name="group_leaderboard_job")
+async def group_leaderboard_job(timestamp: int | None = None) -> None:
+    """The week's leaderboard for every approved study group that answered a poll."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        sent = await run_group_leaderboard(session, now=datetime.now(UTC))
+        await session.commit()
+    logger.info("group leaderboards queued: %d", sent)
+
+
+@app.periodic(cron="30 4 * * 0")  # Sunday 10:00 Asia/Kolkata, after the night's deep dive
+@app.task(queue="io", queueing_lock="group_gd_topic_queued", name="group_gd_topic_job")
+async def group_gd_topic_job(timestamp: int | None = None) -> None:
+    """This week's deep-dive title as the discussion topic for every approved study group."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        sent = await run_group_gd_topic(session, now=datetime.now(UTC))
+        await session.commit()
+    logger.info("group discussion topics queued: %d", sent)

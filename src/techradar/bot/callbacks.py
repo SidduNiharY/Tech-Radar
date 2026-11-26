@@ -22,6 +22,7 @@ from techradar.bot.feedback_callbacks import (
     handle_report_callback,
     is_feedback_action,
 )
+from techradar.bot.group_handlers import GROUP_ACTIONS, handle_group_callback, is_group_chat
 from techradar.bot.planner_commands import handle_checkin_tap
 from techradar.bot.practice_callbacks import (
     PRACTICE_ACTIONS,
@@ -63,6 +64,14 @@ async def handle_callback_query(
     if query.from_user.id != owner_id:
         logger.warning("Ignored callback query from non-owner %s", query.from_user.id)
         await query.answer()
+        return
+    # --- Phase 9: no button works from a group chat, not even the owner's own tap (SEC-26) ---
+    if query.message is not None and is_group_chat(query.message.chat):
+        logger.warning("Ignored callback query from group chat %s", query.message.chat.id)
+        await query.answer()
+        return
+    if action in GROUP_ACTIONS:  # grp_ok, grp_no, grp_rm: the owner's approval of a group
+        await handle_group_callback(query, context.application.bot_data, context.bot, action, args)
         return
 
     if action in QUARANTINE_ACTIONS:

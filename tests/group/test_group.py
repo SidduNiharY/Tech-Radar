@@ -32,12 +32,24 @@ def test_group_kinds_allowlist():
 
 
 def test_member_hash_stable_and_salted():
-    h1 = member_hash(7, "s1")
-    h2 = member_hash(7, "s1")
-    h3 = member_hash(7, "s2")
+    s1, s2 = "s1-" + "a" * 20, "s2-" + "b" * 20
+    h1 = member_hash(7, s1)
+    h2 = member_hash(7, s1)
+    h3 = member_hash(7, s2)
     assert h1 == h2
     assert h1 != h3
     assert len(h1) == 64
+    import hashlib
+
+    assert h1 != hashlib.sha256(b"7").hexdigest()  # never a plain (reversible) hash of the id
+
+
+def test_member_hash_refuses_a_short_or_empty_salt():
+    import pytest
+
+    for salt in ("", "s1", "x" * 15):
+        with pytest.raises(ValueError):
+            member_hash(7, salt)
 
 
 def test_group_allowed():
