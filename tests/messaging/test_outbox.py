@@ -3,6 +3,8 @@
 SEC: SEC-26, SEC-37, SEC-39, SEC-41.
 """
 
+import subprocess
+import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -28,6 +30,24 @@ def test_button_model() -> None:
     b = Button(text="Save", data="save_answer:42")
     assert b.text == "Save"
     assert b.data == "save_answer:42"
+
+
+@pytest.mark.parametrize("module", ["techradar.messaging.outbox", "techradar.api.main"])
+def test_import_without_telegram_installed(module: str) -> None:
+    """Standalone `--extra api` installs omit python-telegram-bot and must still import cleanly."""
+    code = (
+        "import importlib, sys; "
+        "sys.modules['telegram'] = None; "
+        "sys.modules['telegram.ext'] = None; "
+        f"importlib.import_module({module!r})"
+    )
+    proc = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 class FakeBot:

@@ -14,7 +14,6 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from techradar.db.models import Outbox, StudyGroup
 from techradar.group.group import GROUP_MESSAGE_KINDS
@@ -150,6 +149,8 @@ async def _deliver(bot: Any, msg: Outbox, reply_markup: Any, voice_out: Path | N
             return await bot.send_voice(
                 chat_id=msg.chat_id, voice=handle, reply_markup=reply_markup
             )
+    from telegram import LinkPreviewOptions
+
     return await bot.send_message(
         chat_id=msg.chat_id,
         text=msg.text,
@@ -196,6 +197,8 @@ async def send_pending(
             try:
                 reply_markup = None
                 if msg.buttons:
+                    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
                     keyboard = [
                         [InlineKeyboardButton(b["text"], callback_data=b["data"]) for b in row]
                         for row in msg.buttons
