@@ -145,3 +145,32 @@ async def test_store_result_writes_model_tests_row(session) -> None:
     )
     row = await session.get(ModelTest, tid)
     assert row is not None and row.passed and row.role == "worker"
+
+
+# --- the regression cases in the bench run (Phase 11 Task 8) ---------------------------------
+
+
+async def test_add_regression_records_the_candidates_failures(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from techradar.feedback.regression import RegressionReport, regression_refusal
+    from techradar.models import bench_run
+
+    seen: dict[str, Any] = {}
+
+    async def fake_run(session: Any, answer: Any, *, older_than_days: int, now: Any) -> Any:
+        seen.update(older=older_than_days, answer=answer)
+        return RegressionReport(passed=4, failed=1, failed_ids=[9])
+
+    async def candidate(question: str, doc_id: int | None) -> Any:
+        return None
+
+    monkeypatch.setattr(bench_run, "run_regression", fake_run)
+    base = TestResult(metrics={"tag_agreement": 1.0, "json_first_try": 1.0}, passed=True)
+    out = await bench_run.add_regression(
+        None, base, candidate, now=datetime(2026, 11, 26, tzinfo=UTC)
+    )
+    assert seen == {"older": 7, "answer": candidate}
+    assert out.metrics["regression_failed"] == 1 and out.metrics["regression_failed_ids"] == [9]
+    assert out.metrics["tag_agreement"] == 1.0 and out.passed
+    assert regression_refusal(out.metrics) == "fails 1 regression cases"

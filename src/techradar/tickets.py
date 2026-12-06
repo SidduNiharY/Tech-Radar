@@ -60,6 +60,13 @@ ACTIONS: dict[str, Action] = {
     "quarantine.delete": delete_action,
 }
 
+# Phase 10: actions that also need the owner's typed confirmation ("<role>:<tag>"). They are
+# never in ACTIONS: only their own routes (api/routes/models_admin.py) run them, passing their
+# own `actions` and `typed=True` after checking the typed text. So /v1/tickets/confirm,
+# Telegram and voice can never run them (a model switch is never confirmed by voice), and a
+# typed route can never run anything else.
+TYPED_ACTIONS: frozenset[str] = frozenset({"models.change", "models.rollback"})
+
 
 def web_session_id(header: str | None) -> str | None:
     """`web:<X-TR-Session>`, the random id of one browser tab, or None when malformed."""
@@ -235,10 +242,13 @@ async def run_confirmed(
     now: datetime,
     *,
     actions: Mapping[str, Action] = ACTIONS,
+    typed: bool = False,
 ) -> tuple[ConfirmResult, str | None]:
     """Confirm the stored action with its stored args, then run it once.
 
-    An action that is not registered is refused ("unknown") and the ticket stays unused.
+    An action that is not registered is refused ("unknown") and the ticket stays unused. So is
+    a TYPED_ACTIONS action unless the caller says it checked the typed text (`typed=True`),
+    and any other action when it did.
     """
     if not isinstance(token, str) or not _TOKEN.fullmatch(token):
         return "unknown", None
@@ -248,6 +258,8 @@ async def run_confirmed(
         )
     ).first()
     if row is None:
+        return "unknown", None
+    if (row.action in TYPED_ACTIONS) != typed:
         return "unknown", None
     run = actions.get(row.action)
     if run is None:

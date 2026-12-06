@@ -566,3 +566,94 @@ class HeartbeatOut(_Out):
     last_sent: datetime | None = None
     critical_24h: int
     warnings_24h: int
+
+
+# --- models admin (Phase 10 Task 5) ---------------------------------------------------------
+
+ModelTag = Annotated[
+    str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)?$", max_length=100)
+]
+
+
+class RoleAssignment(_Out):
+    role: str
+    tag: str
+    family: str
+
+
+class ApprovedModel(_Out):
+    tag: str
+    family: str
+    roles: list[str]
+    note: str
+    installed: bool
+
+
+class ModelRegistryOut(_Out):
+    """Which model serves each role, what is installed (None: Ollama is away), the list."""
+
+    roles: list[RoleAssignment]
+    installed: list[str] | None
+    approved: list[ApprovedModel]
+
+
+class ModelChangeOut(_Out):
+    id: int
+    role: str
+    old_tag: str
+    new_tag: str
+    actor: str
+    reason: str
+    at: datetime
+    rolled_back: bool
+
+
+class ChangeRequest(_In):
+    """`POST /v1/models/changes`: the family comes from the approved list, never from here."""
+
+    role: Literal["worker", "checker", "night", "embed", "vision"]
+    tag: ModelTag
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+
+
+class TestRef(_Out):
+    __test__ = False  # not a pytest class
+
+    id: int
+    passed: bool
+
+
+class PendingChange(_Out):
+    """A checked request waiting for the typed confirmation; nothing is applied yet."""
+
+    pending_id: int
+    token: str
+    expires_at: datetime
+    summary: str
+    confirm_text: str
+    test: TestRef | None = None
+
+
+class TypedConfirm(_In):
+    """`<role>:<tag>` exactly as shown, and the ticket token."""
+
+    confirm: Annotated[str, Field(max_length=200)]
+    token: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+
+class ChangeOutcome(_Out):
+    ok: bool
+    message: str
+    change_id: int | None = None
+
+
+class PullRequest(_In):
+    """`POST /v1/models/requests`: queue an owner-run pull of an approved tag."""
+
+    tag: ModelTag
+    role: Literal["worker", "checker", "night", "embed", "vision"]
+
+
+class PullRequestOut(_Out):
+    request_id: int
+    message: str

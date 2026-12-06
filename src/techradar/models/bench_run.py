@@ -10,8 +10,9 @@ WIRING(claude, later): the embed role (needs the phase 2b RAG harness), the blin
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import ModelTest
+from techradar.feedback.regression import CASE_MIN_AGE_DAYS, regression_metrics, run_regression
 from techradar.llm.client import Completer, LLMOutputError, complete_json
 from techradar.llm.roles import Role
 from techradar.models.bench import passes_checker, passes_worker
@@ -38,7 +40,7 @@ class UnsupportedRole(Exception):
 class TestResult(BaseModel):
     __test__ = False  # not a pytest class
 
-    metrics: dict[str, float]
+    metrics: dict[str, Any]
     passed: bool
 
 
@@ -164,6 +166,25 @@ async def run_role_test(role: Role, tag: str, deps: BenchDeps) -> TestResult:
         metrics = {"wrong_key_catch": catch, "false_flag": false_flag}
         return TestResult(metrics=metrics, passed=passes_checker(metrics))
     raise UnsupportedRole(role.value)
+
+
+async def add_regression(
+    session: AsyncSession,
+    result: TestResult,
+    answer: Callable[[str, int | None], Awaitable[Any]],
+    *,
+    now: datetime,
+) -> TestResult:
+    """Run the regression cases older than 7 days with the candidate's `answer` and add
+    `regression_failed` / `regression_failed_ids` to the metrics (Phase 11 Task 8).
+
+    `run_regression` also writes each case's `passing`: the caller rolls that back, so the
+    cases keep the serving model's status. `set_role_model` refuses on any failure.
+    """
+    report = await run_regression(session, answer, older_than_days=CASE_MIN_AGE_DAYS, now=now)
+    return TestResult(
+        metrics={**result.metrics, **regression_metrics(report)}, passed=result.passed
+    )
 
 
 async def store_result(session: AsyncSession, role: Role, tag: str, result: TestResult) -> int:

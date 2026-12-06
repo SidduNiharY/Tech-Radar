@@ -51,7 +51,7 @@ from techradar.library.jobs import collect_bulk_results, plan_doc, resume_all
 from techradar.library.quarantine import purge_deleted_held_docs
 from techradar.library.summaries import summarize_doc
 from techradar.llm.litellm import LiteLLMCompleter, LiteLLMEmbedder
-from techradar.llm.roles import Role, load_roles
+from techradar.llm.roles import Role
 from techradar.messaging.outbox import enqueue_message
 from techradar.night.chains import run_chains
 from techradar.night.deep_dive import run_deep_dive
@@ -95,6 +95,7 @@ from techradar.voice.practice_time import run_english_reminder
 from techradar.voice.retention import cleanup_voice, mark_voice_unavailable
 from techradar.worker.app import app
 from techradar.worker.ask_flow import run_ask, run_night_ask, run_web_ask, valid_ask_args
+from techradar.worker.live_roles import live_roles
 from techradar.worker.names import (
     ANALYSE_VOICE,
     CARDS,
@@ -133,7 +134,7 @@ def _get_settings() -> Settings:
 def get_pipeline_deps() -> PipelineDeps:
     """Build default pipeline dependencies from system settings and local models."""
     settings = _get_settings()
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     completer = LiteLLMCompleter(roles, "http://ollama:11434")
     embedder = LiteLLMEmbedder(roles, "http://ollama:11434")
     session_factory = make_session_factory("app", settings)
@@ -194,7 +195,7 @@ async def retention() -> None:
 def get_index_deps() -> IndexDeps:
     """Build default RAG index dependencies from settings and embedder."""
     settings = _get_settings()
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     embedder = LiteLLMEmbedder(roles, "http://ollama:11434")
     session_factory = make_session_factory("app", settings)
 
@@ -266,7 +267,7 @@ async def index_sync(timestamp: int | None = None) -> None:  # periodic: gets ti
 def get_rag_deps() -> RagDeps:
     """Build default RAG dependencies for question answering."""
     settings = _get_settings()
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     completer = LiteLLMCompleter(roles, "http://ollama:11434")
     embedder = LiteLLMEmbedder(roles, "http://ollama:11434")
     ro_session_factory = make_session_factory("ro", settings)
@@ -566,7 +567,7 @@ async def summarize_chapters_job(doc_id: int) -> None:
     def in_window() -> bool:
         return in_night_window(datetime.now(UTC).astimezone(zone), start, end)
 
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     completer = LiteLLMCompleter(roles, "http://ollama:11434")
     session_factory = make_session_factory("app", settings)
     async with session_factory() as session:
@@ -689,7 +690,7 @@ async def syllabus_sync_job(timestamp: int | None = None) -> None:
 
 def _exam_models() -> tuple[LiteLLMCompleter, LiteLLMEmbedder]:
     """The local worker/checker models and the embedder (never a cloud model)."""
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     return LiteLLMCompleter(roles, "http://ollama:11434"), LiteLLMEmbedder(
         roles, "http://ollama:11434"
     )
@@ -814,7 +815,7 @@ async def save_take_job(briefing_id: int, text: str) -> None:
 
 def _completer() -> LiteLLMCompleter:
     """The local models: worker and checker families come from infra/models/roles.yaml."""
-    roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    roles = live_roles()
     return LiteLLMCompleter(roles, "http://ollama:11434")
 
 
@@ -1223,17 +1224,22 @@ async def bench_job(role: str, tag: str) -> None:
     One at a time (the `bench` lock) and night-window only, so it never fights the day jobs for
     the GPU. A missing set or an unsupported role is logged, not retried.
     """
+    from dataclasses import replace
+
     from techradar.llm.roles import Role as BenchRole
     from techradar.models.bench_run import (
         BenchDeps,
         BenchSetError,
         UnsupportedRole,
+        add_regression,
         run_role_test,
         store_result,
     )
+    from techradar.models.registry import REGRESSION_ROLES
+    from techradar.rag.answer import answer_question
 
     settings = _get_settings()
-    base_roles = load_roles(Path("infra/models/roles.yaml"), allow_cloud=False)
+    base_roles = live_roles()
     bench_role = BenchRole(role)
 
     def completer_for(r: BenchRole, candidate: str) -> LiteLLMCompleter:
@@ -1250,6 +1256,16 @@ async def bench_job(role: str, tag: str) -> None:
         return
     session_factory = make_session_factory("app", settings)
     async with session_factory() as session:
+        if bench_role in REGRESSION_ROLES:
+            # Phase 11 Task 8: the candidate answers the regression cases. Their `passing`
+            # flags are rolled back, so the cases keep the serving model's status.
+            rag = replace(get_rag_deps(), completer=completer_for(bench_role, tag))
+
+            async def candidate(question: str, doc_id: int | None) -> Any:
+                return await answer_question(question, rag, doc_id=doc_id, role=bench_role)
+
+            result = await add_regression(session, result, candidate, now=datetime.now(UTC))
+            await session.rollback()
         test_id = await store_result(session, bench_role, tag, result)
         await session.commit()
     logger.info("bench %s %s: passed=%s test_id=%d", role, tag, result.passed, test_id)
@@ -1710,10 +1726,8 @@ async def _defer_pair(question: str, doc_id: int | None) -> None:
 # WIRING(claude): `fsrs_optimize_job` (monthly) and `practice/optimizer.py` need the `fsrs`
 # package with its optimizer extra, which is not in infra/policy/approved_deps.yaml (and
 # `review_card` reading `user_settings["fsrs_params"]`). Nothing is built for them here.
-# WIRING(claude): `set_role_model` (models/registry.py, Phase 10) is not in this branch. When it
-# is, call `regression_refusal(bench_metrics)` (feedback/regression.py) for the roles worker,
-# checker and night, and add `regression_metrics(await run_regression(..., older_than_days=7))`
-# to the candidate's bench run (models/bench.py).
+# Phase 11 Task 8 hook: `set_role_model` refuses a worker, checker or night candidate unless its
+# bench run (`bench_job`, above) measured 0 failures on regression cases older than 7 days.
 
 
 # --- Phase 9: study groups (Task 2) ---------------------------------------------------

@@ -26,4 +26,12 @@ connector = PsycopgConnector(
     }
 )
 
-app = App(connector=connector)
+
+async def _role_reload(call_next, context, worker):  # type: ignore[no-untyped-def]
+    """Phase 10: before each job, make sure this process listens for `model_changed`."""
+    from techradar.worker.live_roles import role_reload_middleware
+
+    return await role_reload_middleware(call_next, context, worker)
+
+
+app = App(connector=connector, worker_defaults={"worker_middleware": [_role_reload]})

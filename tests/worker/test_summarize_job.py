@@ -116,7 +116,7 @@ def _stub_job_env(monkeypatch: pytest.MonkeyPatch, result: dict[str, int]) -> di
         return result
 
     monkeypatch.setattr(tasks, "_get_settings", lambda: settings)
-    monkeypatch.setattr(tasks, "load_roles", lambda *a, **k: object())
+    monkeypatch.setattr(tasks, "live_roles", lambda: object())
     monkeypatch.setattr(tasks, "LiteLLMCompleter", lambda *a, **k: object())
     monkeypatch.setattr(tasks, "make_session_factory", lambda *a, **k: _Session)
     monkeypatch.setattr(tasks, "summarize_doc", fake_summarize_doc)
