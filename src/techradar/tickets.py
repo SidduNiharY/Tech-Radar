@@ -150,8 +150,13 @@ async def create_ticket(
     return Ticket(id=row.id, token=row.token, summary=row.summary, expires_at=row.expires_at)
 
 
-async def open_window(session: AsyncSession, ticket_id: int, at: datetime) -> None:
-    """Start an open ticket's window at `at` (phase 12: when Jarvis finishes speaking)."""
+async def open_window(session: AsyncSession, ticket_id: int, at: datetime) -> bool:
+    """Start an open ticket's window once at `at` (phase 12: when Jarvis finishes speaking).
+
+    Refuses tickets that are already expired (`expires_at <= at`) or already inside their
+    active confirmation window (`expires_at - at <= TTL_S[channel]`), so calling it again
+    can never extend or resurrect a ticket (SEC-56).
+    """
     row = (
         await session.execute(
             select(PendingAction)
@@ -159,14 +164,19 @@ async def open_window(session: AsyncSession, ticket_id: int, at: datetime) -> No
                 PendingAction.id == ticket_id,
                 PendingAction.used_at.is_(None),
                 PendingAction.cancelled_at.is_(None),
+                PendingAction.expires_at > at,
             )
             .with_for_update()
         )
     ).scalar_one_or_none()
     if row is None or row.channel not in TTL_S:
-        return
-    row.expires_at = at + timedelta(seconds=TTL_S[row.channel])
+        return False
+    ttl = timedelta(seconds=TTL_S[row.channel])
+    if row.expires_at <= at or row.expires_at - at <= ttl:
+        return False
+    row.expires_at = at + ttl
     await session.flush()
+    return True
 
 
 def claim_statement(token: str, session_id: str, digest: str, now: datetime) -> Update:

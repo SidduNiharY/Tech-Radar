@@ -54,7 +54,7 @@ from techradar.jarvis.tools import (
     voice_session_id,
 )
 from techradar.jarvis.turn import THINKING, TurnReply, existing_reply
-from techradar.tickets import Ticket, create_ticket, open_window, token_for
+from techradar.tickets import TTL_S, Ticket, create_ticket, open_window, token_for
 from techradar.worker.names import JARVIS_TURN
 
 logger = logging.getLogger(__name__)
@@ -254,7 +254,8 @@ async def slow(turn_id: DbId, body: SessionRef, session: AppSession, now: Now) -
 async def tts_ended(body: TtsEndedIn, session: AppSession, now: Now) -> Response:
     """Jarvis finished speaking the summary: the 10 s window of that ticket starts now.
 
-    Only an open voice ticket of this session; anything else is ignored (204 either way).
+    Only an unopened, unexpired voice ticket of this session; anything else is ignored
+    (204 either way).
     """
     row = (
         await session.execute(
@@ -264,11 +265,11 @@ async def tts_ended(body: TtsEndedIn, session: AppSession, now: Now) -> Response
                 PendingAction.channel == "voice",
                 PendingAction.used_at.is_(None),
                 PendingAction.cancelled_at.is_(None),
+                PendingAction.expires_at > now + timedelta(seconds=TTL_S["voice"]),
             )
         )
     ).first()
-    if row is not None:
-        await open_window(session, body.ticket_id, at=now)
+    if row is not None and await open_window(session, body.ticket_id, at=now):
         await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
