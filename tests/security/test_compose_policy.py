@@ -220,17 +220,25 @@ def test_bot_mounts_only_the_quarantine_folder(compose_data):
     # data/quarantine. The originals of deleted held docs are removed by worker-bulk
     # (purge_deleted_held_docs), never by the bot.
     # Phase 3 Task 3 (2026-11-25): owner PDFs and pasted notes go to the bot's own drop folder
-    # data/telegram-in; the worker moves them into raw/. Phase 6 Task 1: voice notes go to
-    # data/voice/in only. Nothing else under /data.
+    # data/telegram-in; the worker moves them into raw/. Phase 6: voice notes go to data/voice/in
+    # (rw), and outbox_worker reads generated TTS replies from data/voice/out (ro).
     svc = compose_data["services"]["bot"]
     rw, ro = _mounts(svc)
     assert rw == {"/data/quarantine", "/data/telegram-in", "/data/voice/in"}
-    assert ro == set()
+    assert ro == {"/data/voice/out"}
     assert "./data/quarantine:/data/quarantine" in svc["volumes"]
     assert "./data/telegram-in:/data/telegram-in" in svc["volumes"]
     assert "./data/voice/in:/data/voice/in" in svc["volumes"]
+    assert "./data/voice/out:/data/voice/out:ro" in svc["volumes"]
     assert svc["user"] == "1000:1000" and svc["read_only"] is True
     assert svc["cap_drop"] == ["ALL"] and svc["tmpfs"] == ["/tmp"]  # noqa: S108
+
+
+def test_worker_mounts_backup_status_read_only(compose_data):
+    svc = compose_data["services"]["worker"]
+    rw, ro = _mounts(svc)
+    assert "/data/status" in ro and "/data/status" not in rw
+    assert "./data/status:/data/status:ro" in svc["volumes"]
 
 
 def test_bot_has_no_access_to_library_files(compose_data):

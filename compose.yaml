@@ -113,9 +113,10 @@ services:
       # Phase 3 Task 3: owner PDFs and pasted notes, saved as <sha256>.<ext> (rw). The
       # worker's owner_file job moves them into raw/; the bot never mounts raw/ or parse-jobs/.
       - ./data/telegram-in:/data/telegram-in
-      # Phase 6 Task 1: the owner's voice notes, saved as voice/in/<sha256>.ogg (rw). Only
-      # the input folder: the bot never sees generated replies or other audio.
+      # Phase 6: the owner's voice notes go to voice/in/<sha256>.ogg (rw), and
+      # outbox_worker reads generated spoken replies from voice/out (ro).
       - ./data/voice/in:/data/voice/in
+      - ./data/voice/out:/data/voice/out:ro
     secrets:
       - tr_ro_password
       - telegram_bot_token
@@ -232,6 +233,8 @@ services:
       - ./data/telegram-in:/data/telegram-in
       # Phase 6: cleanup_voice_job deletes recordings and spoken replies after 24 hours (rw).
       - ./data/voice:/data/voice
+      # Host backup status written by infra/backup/backup.sh (read-only for health_job).
+      - ./data/status:/data/status:ro
       - ./infra/intake/limits.yaml:/infra/intake/limits.yaml:ro
       - ./infra/sources:/infra/sources:ro
       - ./infra/squid/allowlist.txt:/etc/squid/allowlist.txt:ro
