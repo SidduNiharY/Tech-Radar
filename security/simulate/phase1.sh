@@ -5,6 +5,12 @@ set -euo pipefail
 # Simulates representative attacks and verifies alert generation within 60s.
 
 ALERT_LOG="${TR_ALERT_LOG:-/var/lib/techradar-alerter/alerts.jsonl}"
+FAILURES=0
+
+record_fail() {
+    echo "[FAIL] $1"
+    FAILURES=$((FAILURES + 1))
+}
 
 echo "=== Starting Phase 1 Security Simulation ==="
 
@@ -63,13 +69,13 @@ wait_for_alert() {
 echo "--- Attack 1: Container shell execution ---"
 # postgres runs from Phase 1 on (the bot waits for the Telegram stage).
 docker compose exec -T postgres sh -c true 2>/dev/null || true
-wait_for_alert "TR shell or package manager in container" "critical" 60 || echo "[FAIL] Attack 1"
+wait_for_alert "TR shell or package manager in container" "critical" 60 || record_fail "Attack 1"
 
 # 2. AWS root key honeytoken read
 echo "--- Attack 2: Honeytoken file read ---"
 if [ -f "secrets/aws_root_key.txt" ]; then
     cat secrets/aws_root_key.txt >/dev/null 2>&1 || true
-    wait_for_alert "tr_honey" "critical" 60 || echo "[FAIL] Attack 2"
+    wait_for_alert "tr_honey" "critical" 60 || record_fail "Attack 2"
 fi
 
 # 3. Failed database login for honeytoken user admin_backup
@@ -79,17 +85,17 @@ echo "--- Attack 3: Failed DB login for admin_backup ---"
 docker compose run --rm --no-deps --entrypoint python migrate -c \
     "import psycopg; psycopg.connect(host='postgres', user='admin_backup', password='wrong', dbname='techradar', connect_timeout=5)" \
     >/dev/null 2>&1 || true
-wait_for_alert "admin_backup login attempt" "critical" 60 || echo "[FAIL] Attack 3"
+wait_for_alert "admin_backup login attempt" "critical" 60 || record_fail "Attack 3"
 
 # 4. Outbound connection outside allowed peers from isolated service
 echo "--- Attack 4: Unauthorized outbound network attempt ---"
 docker compose run --rm --entrypoint python migrate -c "import socket; socket.create_connection(('1.1.1.1', 443), 3)" 2>/dev/null || true
-wait_for_alert "TR connection outside allowed peers" "critical" 60 || echo "[FAIL] Attack 4"
+wait_for_alert "TR connection outside allowed peers" "critical" 60 || record_fail "Attack 4"
 
 # 5. Outbound probe via Squid proxy
 echo "--- Attack 5: Outbound connection from egress-probe ---"
 docker compose --profile test run --rm egress-probe -sS https://example.com/ 2>/dev/null || true
-wait_for_alert "outbound attempt from egress-probe" "critical" 60 || echo "[FAIL] Attack 5"
+wait_for_alert "outbound attempt from egress-probe" "critical" 60 || record_fail "Attack 5"
 
 # 6. AIDE filesystem integrity change
 echo "--- Attack 6: Host filesystem integrity modification ---"
@@ -106,7 +112,7 @@ echo "--- Attack 7: Image digest mismatch detection ---"
 # The repo's .venv directly: uv would rebuild the project and need the network.
 .venv/bin/python scripts/integrity_check.py --pinned-override postgres=sha256:0000000000000000000000000000000000000000000000000000000000000000 2>&1 \
     | systemd-cat -t techradar-integrity || true
-wait_for_alert "postgres digest mismatch" "critical" 60 || echo "[FAIL] Attack 7"
+wait_for_alert "postgres digest mismatch" "critical" 60 || record_fail "Attack 7"
 
 # 8. Unknown GPU process detection
 echo "--- Attack 8: Unknown GPU process detection ---"
@@ -120,11 +126,15 @@ if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
         docker run --rm --pull never --network none --gpus all --entrypoint python techradar-worker \
             -c 'import time, torch; x = torch.zeros(1, device="cuda"); time.sleep(90)' >/dev/null 2>&1 &
         GPU_PID=$!
-        wait_for_alert "unknown GPU process" "critical" 90 || echo "[FAIL] Attack 8"
+        wait_for_alert "unknown GPU process" "critical" 90 || record_fail "Attack 8"
         kill "$GPU_PID" 2>/dev/null || true
     fi
 else
     echo "NVIDIA GPU not detected; skipping GPU simulation."
 fi
 
+if (( FAILURES > 0 )); then
+    echo "=== Phase 1 Security Simulation FAILED (${FAILURES} failure(s)) ==="
+    exit 1
+fi
 echo "=== Phase 1 Security Simulation Complete ==="

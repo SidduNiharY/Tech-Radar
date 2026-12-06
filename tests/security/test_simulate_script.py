@@ -162,3 +162,69 @@ def test_gpu_attack_runs_a_process_that_really_uses_the_gpu():
     assert 'device="cuda"' in attack8 or "device='cuda'" in attack8
     assert "docker image inspect techradar-worker" in attack8
     assert "sleep 90" not in attack8
+
+
+def test_phase1_exits_nonzero_when_any_attack_fails():
+    sh = (REPO_ROOT / "security/simulate/phase1.sh").read_text()
+    assert '|| echo "[FAIL]' not in sh
+    assert "FAILURES=0" in sh
+    assert "record_fail" in sh
+    assert "exit 1" in sh
+
+
+def test_phase2_fails_closed_without_running_stack(tmp_path):
+    import os
+    import subprocess
+
+    sh = (REPO_ROOT / "security/simulate/phase2.sh").read_text()
+    assert "SKIP/TIMEOUT" not in sh
+    assert "non-blocking" not in sh
+    assert ".job.json" in sh
+    assert ".result.json" in sh
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text("#!/bin/bash\nexit 1\n")
+    fake_docker.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+        "TR_DATA_RAW": str(tmp_path / "raw"),
+        "TR_DATA_PARSE_JOBS": str(tmp_path / "parse-jobs"),
+        "TR_DATA_CLEAN": str(tmp_path / "clean"),
+        "TR_DATA_QUARANTINE": str(tmp_path / "quarantine"),
+    }
+    r = subprocess.run(
+        ["bash", str(REPO_ROOT / "security/simulate/phase2.sh")],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert r.returncode != 0
+    assert "PASS" not in r.stdout
+
+
+def test_phase2_wait_for_result_distinguishes_pass_mismatch_and_timeout(tmp_path):
+    import re
+    import subprocess
+
+    sh = (REPO_ROOT / "security/simulate/phase2.sh").read_text()
+    match = re.search(r"wait_for_result\(\)\s*\{.*?\n\}", sh, re.DOTALL)
+    assert match, "wait_for_result not found"
+    fn = match.group(0)
+
+    def run_wait(job_id: str, expected: str) -> int:
+        script = f'{fn}\nCLEAN_DIR="{tmp_path}"\nwait_for_result "{job_id}" "{expected}" 1'
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)  # noqa: S603, S607
+        return r.returncode
+
+    # Missing file -> timeout -> non-zero
+    assert run_wait("a" * 32, "quarantined") != 0
+    # Wrong status -> non-zero
+    (tmp_path / f"{'b' * 32}.result.json").write_text('{"status":"ok"}')
+    assert run_wait("b" * 32, "rejected") != 0
+    # Matching status (compact JSON) -> 0
+    (tmp_path / f"{'c' * 32}.result.json").write_text('{"status":"quarantined"}')
+    assert run_wait("c" * 32, "quarantined") == 0

@@ -68,6 +68,19 @@ def test_makefile_has_no_mac_only_paths():
     assert "/opt/homebrew" not in (ROOT / "Makefile").read_text(encoding="utf-8")
 
 
+def test_security_images_scans_all_six_repo_images():
+    out = dry_run("security-images")
+    for img in (
+        "techradar-bot",
+        "techradar-migrate",
+        "techradar-postgres",
+        "techradar-fetcher",
+        "techradar-parser",
+        "techradar-worker",
+    ):
+        assert img in out, img
+
+
 def test_gate1_mac_runs_only_portable_checks():
     # gate-1-mac runs anywhere; it must not stand in for gate-1, which needs
     # the server (db, egress, images, host checks, simulated attacks).
