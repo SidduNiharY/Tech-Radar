@@ -127,6 +127,7 @@
   condition: >
     evt.type in (open, openat, openat2) and
     evt.is_open_write = true and
+    fd.type in (file, directory) and
     tr_app_container and not tr_runtime_setup and
     not (
       fd.name startswith "/tmp/" or
