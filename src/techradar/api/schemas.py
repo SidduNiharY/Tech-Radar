@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from techradar.planner.progress import Pattern, WeekProgress
 from techradar.planner.sessions import Goal
 from techradar.schemas.pipeline import Section
 from techradar.tickets import ConfirmResult, Ticket
@@ -21,14 +22,33 @@ __all__ = [
     "AnswerQuizRequest",
     "AnswerStatus",
     "AskRequest",
+    "AlertOut",
     "AskResponse",
+    "ChapterOut",
+    "DocOut",
+    "HeartbeatOut",
+    "QuarantineOut",
+    "CountdownOut",
+    "CoverageCell",
+    "CutoffOut",
+    "DrillOut",
+    "MockOut",
+    "MocksResponse",
+    "ProfileResponse",
+    "PyqOut",
+    "SourceOut",
+    "TypingPassage",
+    "WeightOut",
     "CardBackResponse",
     "CardOut",
     "CitationOut",
+    "FixOut",
     "FourQuestionsOut",
     "LoadedModel",
     "ModelsStatus",
+    "Pattern",
     "QuizQuestion",
+    "SeriesOut",
     "RateCardRequest",
     "RateCardResponse",
     "ConfirmRequest",
@@ -38,6 +58,11 @@ __all__ = [
     "TodayItem",
     "TodayResponse",
     "UserSettings",
+    "VoiceMetricsOut",
+    "VoiceReport",
+    "VoiceSessionOut",
+    "WeekProgress",
+    "WordScore",
 ]
 
 MAX_QUESTION_CHARS = 500
@@ -239,3 +264,305 @@ class TicketResponse(_Out):
     """What a route that needs a confirmation returns instead of acting (Task 5b)."""
 
     ticket: Ticket
+
+
+# --- voice (Phase 6 Task 9) -------------------------------------------------------------
+
+
+class VoiceSessionOut(_Out):
+    """One row of the session list; the numbers are None until the session is analysed."""
+
+    id: int
+    source: str
+    created_at: datetime
+    duration_s: float
+    status: str
+    kept: bool
+    words_per_min: float | None = None
+    fillers_per_min: float | None = None
+    avg_pronunciation: float | None = None
+
+
+class VoiceMetricsOut(_Out):
+    words_per_min: float
+    filler_count: int
+    fillers_per_min: float
+    filler_breakdown: dict[str, int] = Field(default_factory=dict)
+    long_pauses: int
+    avg_sentence_words: float
+    type_token_ratio: float
+    overused: list[tuple[str, int]] = Field(default_factory=list)
+
+
+class FixOut(_Out):
+    """One of the (at most three) things to work on, in priority order."""
+
+    kind: Literal["grammar", "pronunciation", "filler", "pace", "vocabulary"]
+    detail: str
+    example: str
+
+
+class WordScore(_Out):
+    """A word with its pronunciation score; `flagged` words are the ones scored under 0.5."""
+
+    word: str
+    start_s: float
+    end_s: float
+    score: float
+    flagged: bool
+
+
+class VoiceReport(_Out):
+    """One session's report: metrics, fixes, word scores and the waveform peaks.
+
+    No transcript and no file path. `has_audio` is true only for a kept recording.
+    """
+
+    id: int
+    status: str
+    metrics: VoiceMetricsOut | None = None
+    fixes: list[FixOut] = Field(default_factory=list)
+    words: list[WordScore] = Field(default_factory=list)
+    peaks: list[float] = Field(default_factory=list)
+    duration_s: float
+    kept: bool
+    has_audio: bool
+
+
+# --- world (Phase 7) ----------------------------------------------------------------------
+
+
+class SeriesOut(_Out):
+    """One economy series: points oldest first, and one plain sentence about the latest change."""
+
+    series: str
+    label: str
+    unit: str
+    kind: Literal["official_fact", "manual", "worldbank"]
+    points: list[tuple[date, float]] = Field(default_factory=list)
+    change: str
+
+
+# --- exams (Phase 8 Task 8) -----------------------------------------------------------------
+
+
+class CoverageCell(_Out):
+    """One syllabus topic: the screen labels it from `covered` and `has_source`."""
+
+    subject: str
+    topic: str
+    studied_minutes: int
+    revisions_done: int
+    covered: bool
+    n_sources: int = 0
+    has_source: bool = False
+
+
+class PyqOut(_Out):
+    """A past-paper question without its key. `tag_status` "suggested" is not yet confirmed."""
+
+    id: int
+    exam: str
+    year: int
+    paper: str
+    number: int
+    text: str
+    options: list[str] | None = None
+    qtype: str
+    marks: float
+    topic: str | None = None
+    tag_status: Literal["none", "suggested", "confirmed"]
+
+
+class DrillOut(_Out):
+    """Question `n` of today's set, without the answer; `answered` once a choice is stored."""
+
+    n: int
+    kind: str
+    question: str
+    options: list[str]
+    answered: bool = False
+
+
+class TypingPassage(_Out):
+    passage: str
+    keys: int
+
+
+class SectionOut(_Out):
+    name: str
+    score: float
+    max_score: float | None = None
+
+
+class MockOut(_Out):
+    id: int
+    exam: str
+    taken_on: date
+    total: float
+    max_total: float | None = None
+    sections: list[SectionOut] = Field(default_factory=list)
+    source: str
+
+
+class CutoffOut(_Out):
+    exam: str
+    year: int
+    tier: str
+    category: str
+    score: float
+
+
+class MocksResponse(_Out):
+    mocks: list[MockOut] = Field(default_factory=list)
+    cutoffs: list[CutoffOut] = Field(default_factory=list)
+
+
+class WeightOut(_Out):
+    """Topic weight from imported analysis: always shown as `analysis (unverified)`."""
+
+    subject: str
+    topic: str
+    weight: float
+    share: float
+    source: str
+    unverified: bool = True
+
+
+class CountdownOut(_Out):
+    exam: str
+    date: date
+    days_left: int
+    final_30: bool
+
+
+class SourceOut(_Out):
+    """A source tied to a syllabus topic; a `suggested` one waits for the owner's decision."""
+
+    id: int
+    topic: str
+    subject: str
+    kind: str
+    label: str
+    status: Literal["suggested", "confirmed", "dismissed"]
+
+
+# --- profile (Phase 11 Task 10) ---------------------------------------------------------------
+
+
+class RuleOut(_Out):
+    """A style rule; `origin` says where it came from: the setup, a weekly report or automatic."""
+
+    id: int
+    mode: str | None = None
+    field: str
+    value: str
+    status: Literal["proposed", "active"]
+    origin: Literal["setup", "report", "automatic"]
+    proposed_at: datetime
+    approved_at: datetime | None = None
+
+
+class MasteryOut(_Out):
+    topic: str
+    level: str
+    quiz_accuracy: float | None = None
+    stability_days: float | None = None
+    reviews: int
+
+
+class WeightOut2(_Out):
+    kind: str
+    key: str
+    value: float
+    floor: float | None = None
+
+
+class LikedExampleOut(_Out):
+    """An answer I liked; shown as plain text and shortened."""
+
+    id: int
+    mode: str
+    question: str
+    answer: str
+
+
+class ChangeOut(_Out):
+    """One automatic or approved change, with what it was before and after."""
+
+    id: int
+    kind: str
+    key: str
+    before: dict[str, object] | None = None
+    after: dict[str, object] | None = None
+    automatic: bool
+    at: datetime
+    undone: bool
+
+
+class ReportOut(_Out):
+    id: int
+    week_start: date
+    text: str
+    sent_at: datetime | None = None
+
+
+class ProfileResponse(_Out):
+    rules: list[RuleOut] = Field(default_factory=list)
+    mastery: list[MasteryOut] = Field(default_factory=list)
+    weights: list[WeightOut2] = Field(default_factory=list)
+    liked_examples: list[LikedExampleOut] = Field(default_factory=list)
+    changes: list[ChangeOut] = Field(default_factory=list)
+    reports: list[ReportOut] = Field(default_factory=list)
+
+
+# --- library, quarantine, security (Phase 4 Task 5b) -----------------------------------------
+
+
+class DocOut(_Out):
+    """A library document. `flagged` is a doc released from quarantine: searchable, not trusted."""
+
+    id: int
+    title: str
+    kind: str
+    status: str
+    n_chapters: int
+    trust: str
+    flagged: bool = False
+    ready_at: datetime | None = None
+
+
+class ChapterOut(_Out):
+    id: int
+    ordinal: int
+    title: str
+    pages: str | None = None
+    read: bool
+    has_summary: bool
+
+
+class QuarantineOut(_Out):
+    """A held item: a file name (never a path), where it came from, and why it was held."""
+
+    id: int
+    name: str
+    origin: str
+    reasons: list[str] = Field(default_factory=list)
+    expires_at: datetime
+
+
+class AlertOut(_Out):
+    """A host security alert. The summary is plain text: show it as text, never as HTML."""
+
+    level: Literal["critical", "warning", "info"]
+    source: str
+    rule: str
+    service: str | None = None
+    summary: str
+    at: datetime
+
+
+class HeartbeatOut(_Out):
+    last_sent: datetime | None = None
+    critical_24h: int
+    warnings_24h: int

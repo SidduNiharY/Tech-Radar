@@ -17,6 +17,7 @@ from telegram import (
     Document,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    MessageOrigin,
     Update,
     VideoNote,
     Voice,
@@ -24,8 +25,10 @@ from telegram import (
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
+    ChatMemberHandler,
     ContextTypes,
     MessageHandler,
+    PollAnswerHandler,
     filters,
 )
 
@@ -39,6 +42,15 @@ from techradar.bot.english_commands import (
     handle_reflection_reply,
     handle_story,
     story_is_open,
+)
+from techradar.bot.factcheck_command import handle_check
+from techradar.bot.group_handlers import (
+    handle_group_message,
+    handle_groups_command,
+    handle_my_chat_member,
+    handle_poll_answer,
+    is_group_chat,
+    setup_groups,
 )
 from techradar.bot.improvements_command import handle_fix, handle_improvements
 from techradar.bot.intake import (
@@ -83,6 +95,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     chat_id = update.effective_chat.id
     text = update.message.text
     settings = get_settings()
+
+    # --- Phase 9: a group chat never reaches the owner's handlers below (SEC-26) ---
+    if chat_id != settings.telegram_owner_chat_id and is_group_chat(update.effective_chat):
+        await handle_group_message(update, context)
+        return
 
     # --- Phase 3 Task 3: a document is checked before any download, owner only (SEC-26) ---
     if isinstance(getattr(update.message, "document", None), Document):
@@ -168,6 +185,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             frozenset({reply_id}) if prediction_id and reply_id else frozenset()
         ),
         story_open=story_open,
+        # Phase 7 Task 8: a forward (someone else's words) is only ever fact-checked
+        forwarded=isinstance(getattr(update.message, "forward_origin", None), MessageOrigin),
     )
 
     if routed.action == "ignore":
@@ -224,6 +243,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     if routed.action == "setup":
         await handle_setup(update, context.application.bot_data)
+        return
+
+    if routed.action == "groups":  # --- Phase 9: the router allows the owner's own chat only
+        await handle_groups_command(update, context.application.bot_data)
         return
 
     if routed.action == "packs":  # the router allows it from the owner's own chat only
@@ -286,6 +309,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await handle_predict(update, context.application.bot_data, routed.arg, today=today)
         return
 
+    # --- Phase 7 Task 8: /check and forwards (the router allows the owner's own chat only) ---
+    if routed.action == "check":
+        if not is_owner_message(update, settings.telegram_owner_chat_id):
+            return
+        await handle_check(update, context.application.bot_data, routed.arg)
+        return
+
     if routed.action == "prediction_reply" and prediction_id is not None:
         await handle_prediction_reply(
             update, context.application.bot_data, prediction_id, routed.arg
@@ -312,11 +342,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
 
 
-async def outbox_worker(app_bot: Any, session_factory: Any, voice_out: Path | None = None) -> None:
-    """Periodically drain and send pending outbox messages."""
+async def outbox_worker(
+    app_bot: Any,
+    session_factory: Any,
+    voice_out: Path | None = None,
+    *,
+    owner_id: int | None = None,
+    bot_data: dict[str, Any] | None = None,
+) -> None:
+    """Periodically drain and send pending outbox messages.
+
+    Every row passes the outbox privacy check: only the owner's chat, or an approved study
+    group with a group message kind while group mode is on (Phase 9).
+    """
     while True:
         try:
-            await send_pending(app_bot, session_factory, voice_out=voice_out)
+            await send_pending(
+                app_bot,
+                session_factory,
+                voice_out=voice_out,
+                owner_id=owner_id,
+                groups_on=bool((bot_data or {}).get("groups_on")),
+            )
         except Exception as exc:
             logger.warning("Error in outbox worker: %s", exc)
         await asyncio.sleep(5.0)
@@ -337,14 +384,9 @@ async def post_init(application: Application) -> None:
     # --- Phase 5 --- (/skill edits skills/<name>.md; the vault must be writable in `bot`)
     application.bot_data["vault_root"] = settings.data_dir / "vault"
     application.bot_data["tz"] = settings.tz  # Phase 8: the day a drill question belongs to
-    # Phase 8: `mock` scorecards are stored in raw/ with a parse job.
-    # WIRING(claude): compose gives the bot no raw/ or parse-jobs/ mount (Phase 3 Task 3 kept
-    # the bot to its own drop folder data/telegram-in), so mock intake should go through
-    # telegram-in and a worker job like owner_file does.
-    application.bot_data.setdefault("raw_dir", settings.data_dir / "raw")
-    application.bot_data.setdefault("jobs_dir", settings.data_dir / "parse-jobs")
     # --- Phase 3 Task 3: the bot's private drop folder for owner PDFs and pasted notes. The
     # worker's owner_file job moves them into raw/; the bot never mounts raw/ or parse-jobs/.
+    # Phase 8 `mock` scorecards use its `mock/` subfolder and the worker's owner_mock job.
     application.bot_data["owner_in_dir"] = settings.data_dir / "telegram-in"
     # --- Phase 6 Task 1: voice notes are saved in data/voice/in (the bot's only voice mount)
     application.bot_data["voice_dir"] = settings.data_dir / "voice"
@@ -371,8 +413,22 @@ async def post_init(application: Application) -> None:
     except Exception as exc:
         logger.warning("Failed to initialize procrastinate in bot: %s", exc)
 
+    # --- Phase 9: study groups only with privacy mode on and the `group_salt` secret ---
+    # WIRING(owner): create secrets/group_salt (mode 0600, at least 16 random characters, e.g.
+    # `openssl rand -hex 32`) and list it under the bot's `secrets:` in compose.yaml. Without
+    # it group mode stays off: groups are left or ignored and nothing is sent to them. Keep
+    # Telegram privacy mode on (BotFather /setprivacy: Enable), or group mode stays off too.
+    # Known gap: a group upgraded to a supergroup gets a new chat id; the owner re-adds the bot.
+    await setup_groups(application.bot, application.bot_data, settings.secrets_dir)
+
     asyncio.create_task(
-        outbox_worker(application.bot, session_factory, settings.data_dir / "voice" / "out")
+        outbox_worker(
+            application.bot,
+            session_factory,
+            settings.data_dir / "voice" / "out",
+            owner_id=settings.telegram_owner_chat_id,
+            bot_data=application.bot_data,
+        )
     )
 
 
@@ -383,7 +439,19 @@ def main() -> None:
     configure_logging(secrets=[token])
 
     app = Application.builder().token(token).post_init(post_init).build()
+    # Phase 9: every group message goes to the group handler first (leave, ignore or
+    # /leaderboard), so no other handler ever sees it.
+    app.add_handler(MessageHandler(filters.ChatType.GROUPS, handle_group_message))
+    app.add_handler(ChatMemberHandler(handle_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER))
+    app.add_handler(PollAnswerHandler(handle_poll_answer))
     app.add_handler(mock_handler())  # Phase 8: a `mock` scorecard, before the general handler
+    # WIRING(claude): Phase 9 Task 1 (handwritten notes, caption `note`) is not built. It should
+    # reuse the owner-only photo path the `mock` caption uses once that moves to the bot's
+    # telegram-in drop folder and a worker job (another branch, migration 0015_mock_jobs):
+    # `purpose="handwriting"`, the parser sandbox's re-encoded PNG, then `read_handwriting`
+    # (Role.VISION, OCR text wrapped as untrusted, NoLinks output). The maths check needs
+    # `sympy` `parse_latex` in a spawn child with a 5 s timeout, and `sympy` is not approved
+    # (owner). Until then formulas would be stored as `unverified`; never eval or sympify.
     app.add_handler(MessageHandler(filters.UpdateType.MESSAGE, handle_message))
     app.add_handler(CallbackQueryHandler(handle_callback_query))
 

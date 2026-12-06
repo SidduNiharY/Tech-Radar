@@ -28,6 +28,7 @@ Action = Literal[
     "predict",
     "prediction_reply",
     "econ",
+    "check",  # Task 8: /check and forwards
     "ignore",
     # --- Phase 5 ---
     "study",
@@ -46,7 +47,13 @@ Action = Literal[
     "improvements",  # Phase 11
     "setup",  # Phase 11
     "fix",  # Phase 11
+    # --- Phase 9: study groups ---
+    "leaderboard",  # the only thing an approved study group can ask for
+    "groups",  # the owner's list of study groups (approve, reject, remove)
 ]
+
+# --- Phase 9: the only commands an approved study group is ever answered (SEC-26) ---
+GROUP_COMMANDS: dict[str, Action] = {"/leaderboard": "leaderboard"}
 
 
 class Routed(NamedTuple):
@@ -68,6 +75,7 @@ def route_update(
     reply_to_ref: int | None = None,
     prediction_message_ids: Set[int] = frozenset(),
     story_open: bool = False,
+    forwarded: bool = False,
 ) -> Routed:
     """Route an incoming Telegram message.
 
@@ -99,6 +107,13 @@ def route_update(
         Routed("essay_reply" | "reflection_reply", text) for a plain reply from the owner's
             own chat to the essay or reflection prompt; Routed("story_reply", text) for a plain
             message while a /story draft is open (Phase 6)
+        Routed("check", arg) for /check from the owner's own chat only, and for any forwarded
+            text there (`forwarded`): a forward is checked, never run as a command, a link or a
+            paste; a forward anywhere else is ignored (Phase 7 Task 8)
+
+        Routed("groups") for /groups from the owner's own chat only (Phase 9)
+        Routed("leaderboard") for /leaderboard from an approved study group, and nothing else
+            for any group: every other action is the owner's alone (Phase 9, SEC-26)
 
     Order: commands first, then replies to a message we sent and an open /story draft, and
     only then a bare link or a pasted text, so a long reply is never taken for a paste.
@@ -111,6 +126,20 @@ def route_update(
         return Routed("ignore")
 
     cleaned = text.strip()
+
+    # --- Phase 7 Task 8: someone else's words, forwarded. First of all, so a forwarded
+    # "/quarantine" or link is text to check, never a command or an intake (SEC-26). ---
+    if forwarded:
+        return Routed("check", cleaned) if chat_id == owner_id else Routed("ignore")
+
+    # --- Phase 9: an approved study group gets /leaderboard and nothing else. Every other
+    # action (asking the owner's notes, status, plan, quarantine, practice, predictions,
+    # replies, links, pastes, /groups) is the owner's alone (SEC-26). ---
+    if chat_id != owner_id:
+        group_cmd = cleaned.split()[0].split("@")[0].lower()
+        return (
+            Routed(GROUP_COMMANDS[group_cmd]) if group_cmd in GROUP_COMMANDS else Routed("ignore")
+        )
 
     # --- Phase 7: predictions log (the owner's own chat only, never a study group) ---
     if (
@@ -151,6 +180,10 @@ def route_update(
         if chat_id != owner_id:
             return Routed("ignore")
         return Routed("econ", cleaned[len(words[0]) :].strip())
+    if cmd == "/check":  # --- Phase 7 Task 8: the owner's own fact checks ---
+        if chat_id != owner_id:
+            return Routed("ignore")
+        return Routed("check", cleaned[len(words[0]) :].strip())
     if cmd == "/predict":  # --- Phase 7 ---
         if chat_id != owner_id:
             return Routed("ignore")
@@ -166,6 +199,8 @@ def route_update(
         return Routed("quarantine") if chat_id == owner_id else Routed("ignore")
     if cmd == "/packs":  # starter packs status: the owner's own chat only
         return Routed("packs") if chat_id == owner_id else Routed("ignore")
+    if cmd == "/groups":  # --- Phase 9: approving and removing groups is the owner's alone ---
+        return Routed("groups") if chat_id == owner_id else Routed("ignore")
 
     # --- Phase 5 ---
     # The study tracker and the skill map are the owner's alone, never a study group's (SEC-26).

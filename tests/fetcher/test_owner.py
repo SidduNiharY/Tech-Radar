@@ -96,7 +96,17 @@ async def test_duplicate_owner_file_is_not_queued_again(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["../raw/x.pdf", "/etc/passwd", "a" * 64 + ".exe", "a" * 64 + ".ogg", "x"]
+    "name",
+    [
+        "../raw/x.pdf",
+        "/etc/passwd",
+        "a" * 64 + ".exe",
+        "a" * 64 + ".ogg",
+        "a" * 64 + ".png",  # a `mock` screenshot is never a library item
+        "a" * 64 + ".jpg",
+        "mock/" + "a" * 64 + ".pdf",  # the mock drop folder is not the owner_file folder
+        "x",
+    ],
 )
 async def test_a_name_that_is_not_a_drop_folder_hash_name_is_refused(
     tmp_path: Path, name: str

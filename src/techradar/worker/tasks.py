@@ -33,7 +33,7 @@ from techradar.english.jobs import (
 from techradar.english.reflection import save_reflection
 from techradar.exams.final30 import run_formula_sheets
 from techradar.exams.inbox import csv_handler, exam_official_domains, run_csv_inbox
-from techradar.exams.mock_intake import collect_mock_results
+from techradar.exams.mock_intake import MOCK_FILE_REPLIES, collect_mock_results, take_mock_file
 from techradar.exams.pyq_intake import PYQ_RECORDS_DIR, collect_pyq_results, queue_gate_papers
 from techradar.exams.sources import enqueue_sources_digest, run_suggest_topic_sources
 from techradar.exams.syllabus import sync_syllabus
@@ -42,6 +42,8 @@ from techradar.feedback.pairs import run_pair
 from techradar.feedback.report import run_weekly_report
 from techradar.feedback.search_tuning import run_tune_books
 from techradar.fetcher.owner import OWNER_FILE_REPLIES, intake_link, take_owner_file
+from techradar.group.store import run_group_gd_topic, run_group_leaderboard, run_group_quiz
+from techradar.intake.mock_files import MOCK_DIR
 from techradar.jarvis.greeting import run_prepare_greeting
 from techradar.library.inbox import load_limits, plan_library_intake
 from techradar.library.index import index_library_chapter
@@ -54,6 +56,7 @@ from techradar.messaging.outbox import enqueue_message
 from techradar.night.chains import run_chains
 from techradar.night.deep_dive import run_deep_dive
 from techradar.night.glossary import run_glossary
+from techradar.night.know_yourself import run_know_yourself
 from techradar.night.timelines import run_timelines
 from techradar.night.window import in_night_window, next_window_start, night_only
 from techradar.ops.alerts import alert_on_failure
@@ -97,20 +100,24 @@ from techradar.worker.names import (
     CARDS,
     CLEANUP_VOICE,
     ESSAY_REPLY,
+    FACT_CHECK,
     GRAMMAR_SET,
     MAKE_CHAPTER_CARDS,
     MISTAKES_PAGE,
     NIGHT_QUEUE,
     OWNER_FILE,
     OWNER_LINK,
+    OWNER_MOCK,
     POLISH,
     PREDICTIONS_SYNC,
     QUIZ,
     REFLECTION_SAVE,
+    SAVE_CHECK,
     SAVE_TAKE,
     VOICE_QUEUE,
 )
 from techradar.world.econ import collect_official, load_official_domains
+from techradar.world.factcheck import run_check, save_check
 from techradar.world.predictions import run_prediction_reminder, sync_predictions_vault
 
 logger = logging.getLogger(__name__)
@@ -1012,6 +1019,36 @@ async def owner_file_job(name: str) -> None:
             await session.commit()
 
 
+# --- Phase 8 Task 5: `mock` scorecards from the owner --------------------------------
+# The bot saves the checked bytes in data/telegram-in/mock and defers this job with the hash
+# name; it never writes raw/ or parse-jobs/. Here the file is read without following links,
+# checked again, copied into raw/, recorded in mock_jobs (committed), then queued for the
+# parser sandbox. mock_collect_job answers only results that match a recorded job.
+
+
+@app.task(queue="io", name=OWNER_MOCK)
+async def owner_mock_job(name: str) -> None:
+    """Move the owner's saved scorecard into raw/, record it and queue it for the parser."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        outcome = await take_mock_file(
+            session,
+            name,
+            settings.data_dir / "telegram-in" / MOCK_DIR,
+            settings.data_dir / "raw",
+            settings.data_dir / "parse-jobs",
+            now=datetime.now(UTC),
+        )
+        if outcome != "queued":  # the bot already said it got the scorecard
+            await enqueue_message(
+                session,
+                chat_id=settings.telegram_owner_chat_id,
+                text=MOCK_FILE_REPLIES[outcome],
+                purpose="mock",
+            )
+            await session.commit()
+
+
 # --- Phase 7: understanding and world -----------------------------------------------
 # Night jobs sit on the `night` queue and are `night_only`: outside 01:00 to 05:00 they put
 # themselves back for the next window. Periodic jobs take the `timestamp` procrastinate passes.
@@ -1115,6 +1152,46 @@ async def predictions_sync_job() -> None:
     session_factory = make_session_factory("app", settings)
     async with session_factory() as session:
         await sync_predictions_vault(session, settings.data_dir / "vault", settings.tz)
+
+
+# --- Phase 7 Task 8: the forward fact-checker -------------------------------------------------
+
+
+@app.task(queue="llm", name=FACT_CHECK)
+async def fact_check_job(text: str, chat_id: int) -> None:
+    """Check a /check or forward from the owner and send the verdict with a Save button.
+
+    `run_check` refuses any chat but the owner's. Web search is not wired (WIRING(owner) in
+    world/factcheck.py): the check uses only verified local notes and says so.
+    """
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        await run_check(
+            session,
+            text,
+            chat_id=chat_id,
+            deps=get_rag_deps(),
+            now=datetime.now(UTC),
+            searcher=None,
+        )
+        await session.commit()
+
+
+@app.task(queue="io", name=SAVE_CHECK)
+async def save_check_job(check_id: int) -> None:
+    """Write an approved check to the vault once (the owner tapped Save; the bot has no vault)."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        rel = await save_check(session, check_id, settings.data_dir / "vault", now=_local_now())
+        if rel is not None:
+            await enqueue_message(
+                session,
+                chat_id=settings.telegram_owner_chat_id,
+                text=f"Saved: {rel}",
+                purpose="fact_check_saved",
+                ref_id=check_id,
+            )
+        await session.commit()
 
 
 @app.periodic(cron="0 3 * * *")  # daily, 08:30 IST
@@ -1493,6 +1570,7 @@ async def mock_collect_job(timestamp: int | None = None) -> None:  # periodic: g
             settings.data_dir / "clean",
             _exam_models()[0],
             today=_local_now().date(),
+            now=datetime.now(UTC),
             category=settings.exam_category,
             send=send,
         )
@@ -1636,3 +1714,92 @@ async def _defer_pair(question: str, doc_id: int | None) -> None:
 # is, call `regression_refusal(bench_metrics)` (feedback/regression.py) for the roles worker,
 # checker and night, and add `regression_metrics(await run_regression(..., older_than_days=7))`
 # to the candidate's bench run (models/bench.py).
+
+
+# --- Phase 9: study groups (Task 2) ---------------------------------------------------
+# The worker only queues group messages (group/store.py: approved groups and group message
+# kinds only); the bot's outbox checks every row again before sending (outbox.may_send).
+
+
+@app.periodic(cron="30 12 * * *")  # daily 18:00 Asia/Kolkata
+@app.task(queue="io", queueing_lock="group_quiz_queued", name="group_quiz_job")
+async def group_quiz_job(timestamp: int | None = None) -> None:  # periodic: gets timestamp=
+    """One quiz poll (a verified-fact MCQ) for every approved study group."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        queued = await run_group_quiz(session)
+        await session.commit()
+    logger.info("group quiz polls queued: %d", queued)
+
+
+@app.periodic(cron="30 14 * * 6")  # Saturday 20:00 Asia/Kolkata
+@app.task(queue="io", queueing_lock="group_leaderboard_queued", name="group_leaderboard_job")
+async def group_leaderboard_job(timestamp: int | None = None) -> None:
+    """The week's leaderboard for every approved study group that answered a poll."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        sent = await run_group_leaderboard(session, now=datetime.now(UTC))
+        await session.commit()
+    logger.info("group leaderboards queued: %d", sent)
+
+
+@app.periodic(cron="30 4 * * 0")  # Sunday 10:00 Asia/Kolkata, after the night's deep dive
+@app.task(queue="io", queueing_lock="group_gd_topic_queued", name="group_gd_topic_job")
+async def group_gd_topic_job(timestamp: int | None = None) -> None:
+    """This week's deep-dive title as the discussion topic for every approved study group."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        sent = await run_group_gd_topic(session, now=datetime.now(UTC))
+        await session.commit()
+    logger.info("group discussion topics queued: %d", sent)
+
+
+# --- Phase 9: "Know yourself" pack (Task 6) -------------------------------------------
+# A night job: grounded pages from my own context/me pages, written to my vault; only I am
+# told (purpose know_yourself, never a group kind, so the outbox sends it to my chat only).
+
+
+@app.periodic(cron="45 20 * * 6")  # 20:45 UTC Saturday = 02:15 IST Sunday, inside the window
+@app.task(queue=NIGHT_QUEUE, name="know_yourself_job")
+@night_only(task_name="know_yourself_job")
+async def know_yourself_job(timestamp: int | None = None) -> None:
+    """Rewrite context/know-yourself/{district,state}.md from my own pages, once a week."""
+    settings = _get_settings()
+    async with make_session_factory("app", settings)() as session:
+        results = await run_know_yourself(
+            session,
+            deps=get_rag_deps(),
+            vault_root=settings.data_dir / "vault",
+            owner_chat_id=settings.telegram_owner_chat_id,
+        )
+        await session.commit()
+    logger.info("know yourself: %s", results)
+
+
+# --- Phase 9: after-session analysis of live voice sessions (Task 5) ------------------
+# On the `voice` queue (voice-worker: numpy and ffmpeg). Until the voice-live service writes
+# data/voice-live and voice-worker mounts it, the folder is missing and this does nothing.
+
+
+@app.periodic(cron="*/5 * * * *")
+@app.task(
+    queue=VOICE_QUEUE, queueing_lock="live_sessions_scan_queued", name="live_sessions_scan_job"
+)
+async def live_sessions_scan_job(timestamp: int | None = None) -> None:  # periodic: timestamp=
+    """Record finished live sessions (shadowing pitch included) and apply 24-hour retention."""
+    # Imported here: numpy is only sure to be in the voice-worker image.
+    from techradar.voice.live_jobs import cleanup_live_audio, scan_live_sessions
+
+    settings = _get_settings()
+    root = settings.data_dir / "voice-live"
+    now = datetime.now(UTC)
+    factory = make_session_factory("app", settings)
+    ids: list[int] = []
+    try:
+        async with factory() as session:
+            ids = await scan_live_sessions(session, root, now=now)
+            await session.commit()
+    finally:  # retention runs even when the scan fails
+        async with factory() as session:
+            removed = await cleanup_live_audio(session, root, now=now)
+        logger.info("live sessions recorded: %d, audio files deleted: %d", len(ids), removed)

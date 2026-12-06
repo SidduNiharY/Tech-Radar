@@ -13,6 +13,8 @@ GRAMMAR_SET = "grammar_set"
 # Phase 3 Task 3: links, PDFs and pasted text from the owner (the bot defers, the worker does)
 OWNER_LINK = "owner_link"
 OWNER_FILE = "owner_file"
+# Phase 8 Task 5: a `mock` scorecard the bot saved in data/telegram-in/mock
+OWNER_MOCK = "owner_mock"
 
 # The queue of every night-window job (Phase 7 Task 1). One worker serves it with concurrency 1,
 # so two heavy night jobs never share the GPU.
@@ -20,6 +22,9 @@ NIGHT_QUEUE = "night"
 
 # --- Phase 7 ---
 PREDICTIONS_SYNC = "predictions_sync_job"
+# Task 8: the bot defers the check (queue llm) and, after the owner's tap, the save (queue io).
+FACT_CHECK = "fact_check_job"
+SAVE_CHECK = "save_check_job"
 
 # --- Phase 6: English practice ---
 POLISH = "polish_job"

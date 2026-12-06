@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from techradar.db.models import EconSeries, Prediction
+from techradar.db.models import EconSeries, FactCheck, Prediction
 
 MIGRATION = Path("src/techradar/db/migrations/versions/0009_world.py")
 
@@ -30,6 +30,22 @@ def test_predictions_model_matches_the_migration() -> None:
     assert '"reminded_at"' in MIGRATION.read_text()
     names = {c.name for c in Prediction.__table__.constraints}
     assert "ck_predictions_outcome" in names and "ck_predictions_outcome" in MIGRATION.read_text()
+
+
+def test_fact_checks_model_matches_the_migration() -> None:
+    src = MIGRATION.read_text()
+    cols = FactCheck.__table__.columns
+    for name in ("chat_id", "nonce", "flags", "approved_at", "saved_path"):
+        assert f'"{name}"' in src
+    assert not cols["chat_id"].nullable and not cols["nonce"].nullable
+    assert cols["approved_at"].nullable and cols["saved_path"].nullable
+    names = {c.name for c in FactCheck.__table__.constraints}
+    for ck in (
+        "ck_fact_checks_text_len",
+        "ck_fact_checks_nonce",
+        "ck_fact_checks_saved_needs_approval",
+    ):
+        assert ck in names and ck in src
 
 
 @pytest.mark.db

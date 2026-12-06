@@ -1105,18 +1105,35 @@ class EconSeries(Base):
 
 
 class FactCheck(Base):
-    """Claim extraction, verification verdict and evidence."""
+    """One owner /check or forward: claims, code verdicts and evidence (Phase 7 Task 8).
+
+    Saved to the vault only after the owner's tap (`approved_at`), never before (D18).
+    """
 
     __tablename__ = "fact_checks"
-    __table_args__ = {"schema": "techradar"}
+    __table_args__ = (
+        CheckConstraint("char_length(text) <= 4000", name="ck_fact_checks_text_len"),
+        CheckConstraint("nonce BETWEEN 1 AND 999999999999", name="ck_fact_checks_nonce"),
+        CheckConstraint(
+            "saved_path IS NULL OR approved_at IS NOT NULL",
+            name="ck_fact_checks_saved_needs_approval",
+        ),
+        {"schema": "techradar"},
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     claims: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
     verdicts: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    flags: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default="{}", default=list, nullable=False
+    )
+    nonce: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     saved_path: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
@@ -1206,6 +1223,34 @@ class MockResult(Base):
     )
 
 
+class MockJob(Base):
+    """A `mock` scorecard parse job the worker queued (Phase 8 Task 5, migration 0015).
+
+    Written by the worker's `owner_mock` job and committed before the parse job file exists;
+    the mock collector answers only a result whose job id, purpose and kind match an open row,
+    and settles the row in the same transaction, so a forged or replayed result is refused.
+    """
+
+    __tablename__ = "mock_jobs"
+    __table_args__ = (
+        UniqueConstraint("job_id", name="uq_mock_jobs_job_id"),
+        CheckConstraint("job_id ~ '^[0-9a-f]{32}$'", name="ck_mock_jobs_job_id"),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_mock_jobs_sha256"),
+        CheckConstraint("purpose = 'mock'", name="ck_mock_jobs_purpose"),
+        CheckConstraint("kind IN ('image','pdf')", name="ck_mock_jobs_kind"),
+        {"schema": "techradar"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    job_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_name: Mapped[str] = mapped_column(Text, nullable=False)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Cutoff(Base):
     """Official qualification thresholds by exam year, tier and category."""
 
@@ -1265,6 +1310,33 @@ class TopicSource(Base):
 # --- Phase 9: live voice and study group ---
 
 
+class StudyGroup(Base):
+    """The study group allowlist (Phase 9 Task 2, SEC-26).
+
+    A row is written only when the owner adds the bot to a group (`pending`); it becomes
+    `approved` only by the owner's own tap or command. A group can never add itself.
+    """
+
+    __tablename__ = "study_groups"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','approved')", name="ck_study_groups_status"),
+        CheckConstraint("chat_id < 0", name="ck_study_groups_group_chat"),
+        UniqueConstraint("chat_id", name="uq_study_groups_chat_id"),
+        {"schema": "techradar"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    title: Mapped[str] = mapped_column(String(64), server_default="", default="", nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, server_default="pending", default="pending", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class GroupMember(Base):
     """Study group members identified by hashed salt for privacy."""
 
@@ -1279,7 +1351,10 @@ class GroupPoll(Base):
     """Quiz polls sent to allowed study groups."""
 
     __tablename__ = "group_polls"
-    __table_args__ = {"schema": "techradar"}
+    __table_args__ = (
+        Index("ix_group_polls_group_sent", "group_id", "sent_at"),
+        {"schema": "techradar"},
+    )
 
     poll_id: Mapped[str] = mapped_column(Text, primary_key=True)
     mcq_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
