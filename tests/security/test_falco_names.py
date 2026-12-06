@@ -105,6 +105,37 @@ def test_peer_rule_only_looks_at_network_sockets():
     assert "fd.type in (ipv4, ipv6)" in _rule("TR connection outside allowed peers")["condition"]
 
 
+def test_no_network_rule_checks_ipv4_ipv6_only():
+    # Local UNIX sockets (e.g. /run/clamav/clamd.ctl) must not fire CRITICAL,
+    # while ANY IPv4/IPv6 connect (no private-net exemption) from parser/clamav still does.
+    rule = _rule("TR connection from no-network service")
+    cond = rule["condition"]
+    assert rule["priority"] == "CRITICAL"
+    assert "fd.type in (ipv4, ipv6)" in cond
+    assert 'container.name startswith "techradar-parser"' in cond
+    assert 'container.name startswith "techradar-clamav"' in cond
+    assert 'not container.name startswith "techradar-clamav-update"' in cond
+    assert "fd.rnet" not in cond
+
+
+def test_clamav_expected_programs_includes_clamdscan():
+    expected = yaml.safe_load((ROOT / "infra/falco/expected_programs.yaml").read_text("utf-8"))
+    assert {"clamd", "clamdscan"} <= set(expected["services"]["clamav"])
+    lists = (ROOT / "infra/falco/generated_lists.yaml").read_text("utf-8")
+    assert "clamdscan" in lists
+
+
+def test_root_start_rule_matches_compose_exceptions():
+    expected = yaml.safe_load((ROOT / "infra/falco/expected_programs.yaml").read_text("utf-8"))
+    exceptions = yaml.safe_load((ROOT / "infra/policy/compose_exceptions.yaml").read_text("utf-8"))
+    excluded = set(expected.get("excluded_profiles", []))
+    want = set(exceptions.get("root_start", {})) - excluded
+    assert set(expected.get("root_start", [])) == want
+    cond = _rule("TR new root process")["condition"]
+    excepted_in_rule = set(re.findall(r'container\.name startswith "techradar-([^"]+)"', cond))
+    assert excepted_in_rule == want
+
+
 def test_container_rules_skip_docker_runtime_setup():
     # runc's setup steps (seen on every health check) are not the service.
     for name in [

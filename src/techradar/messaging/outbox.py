@@ -14,7 +14,6 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from techradar.db.models import Outbox, StudyGroup
 from techradar.group.group import GROUP_MESSAGE_KINDS
@@ -100,10 +99,10 @@ def may_send(msg: Outbox, owner_id: int | None, approved_groups: frozenset[int])
     (`approved_groups`, empty while group mode is off), and then only a `GROUP_MESSAGE_KINDS`
     message: a plain text with no buttons, or a quiz poll. So a row that names a group by
     mistake can never carry the owner's notes, answers, library, review items or predictions.
-    Without an `owner_id`, group messages and polls are never sent.
+    Without an `owner_id`, no message is ever sent (fail closed).
     """
     if owner_id is None:
-        return msg.purpose not in GROUP_MESSAGE_KINDS and msg.kind != "poll"
+        return False
     if msg.chat_id == owner_id:
         return msg.kind != "poll"
     if msg.chat_id not in approved_groups or msg.purpose not in GROUP_MESSAGE_KINDS:
@@ -150,6 +149,8 @@ async def _deliver(bot: Any, msg: Outbox, reply_markup: Any, voice_out: Path | N
             return await bot.send_voice(
                 chat_id=msg.chat_id, voice=handle, reply_markup=reply_markup
             )
+    from telegram import LinkPreviewOptions
+
     return await bot.send_message(
         chat_id=msg.chat_id,
         text=msg.text,
@@ -196,6 +197,8 @@ async def send_pending(
             try:
                 reply_markup = None
                 if msg.buttons:
+                    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
                     keyboard = [
                         [InlineKeyboardButton(b["text"], callback_data=b["data"]) for b in row]
                         for row in msg.buttons

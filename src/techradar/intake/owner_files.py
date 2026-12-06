@@ -73,8 +73,20 @@ def write_private(folder: Path, data: bytes, ext: OwnerExt) -> str:
             try:
                 os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
             except FileExistsError:
-                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-                if not stat.S_ISREG(st.st_mode) or st.st_size != len(data):
+                try:
+                    efd = os.open(name, _READ_FLAGS, dir_fd=dfd)
+                except OSError:
+                    raise UnsafeFile("another file already has that name") from None
+                with os.fdopen(efd, "rb") as fh:
+                    st = os.fstat(fh.fileno())
+                    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size != len(data):
+                        raise UnsafeFile("another file already has that name") from None
+                    existing = bytearray()
+                    while chunk := fh.read(_CHUNK):
+                        if len(existing) + len(chunk) > len(data):
+                            raise UnsafeFile("another file already has that name") from None
+                        existing.extend(chunk)
+                if existing != data:
                     raise UnsafeFile("another file already has that name") from None
         finally:
             with contextlib.suppress(OSError):

@@ -203,6 +203,9 @@ def test_group_kinds_only_to_approved_groups_and_in_their_own_shape() -> None:
 def test_without_an_owner_id_group_messages_never_go_out() -> None:
     assert not may_send(_row(GROUP, "leaderboard"), None, frozenset({GROUP}))
     assert not may_send(_row(GROUP, "quiz_poll", "poll"), None, frozenset({GROUP}))
+    # SEC-26 fail-closed: when owner_id is None, even owner/private messages are refused.
+    assert not may_send(_row(OWNER, "answer"), None, frozenset())
+    assert not may_send(_row(MEMBER, "briefing"), None, frozenset({GROUP}))
 
 
 def test_member_names_cannot_carry_links_mentions_or_markup() -> None:

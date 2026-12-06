@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
+import stat
 from pathlib import Path
 
 # Max upload size: 300MB per Decision D37 & D48
@@ -80,13 +83,16 @@ def save_library_upload(raw_filename: str, data: bytes, upload_dir: Path) -> Pat
             f"({MAX_UPLOAD_SIZE_BYTES} bytes)"
         )
 
+    if upload_dir.is_symlink():
+        raise SecurityError(f"Upload directory cannot be a symlink: {upload_dir}")
+
     sanitized_name = sanitize_upload_filename(raw_filename)
     resolved_dir = upload_dir.resolve()
     resolved_dir.mkdir(parents=True, exist_ok=True)
 
-    dest_path = (resolved_dir / sanitized_name).resolve()
+    dest_path = resolved_dir / sanitized_name
 
-    # Enforce destination stays strictly inside resolved_dir
+    # Enforce destination stays strictly inside resolved_dir (no path separators or traversal)
     try:
         dest_path.relative_to(resolved_dir)
     except ValueError as err:
@@ -94,16 +100,29 @@ def save_library_upload(raw_filename: str, data: bytes, upload_dir: Path) -> Pat
             f"Path traversal detected: {dest_path} is outside {resolved_dir}"
         ) from err
 
-    if dest_path == resolved_dir:
-        raise SecurityError("Destination path cannot be the upload directory itself")
+    if dest_path == resolved_dir or dest_path.parent != resolved_dir:
+        raise SecurityError("Destination path must be a direct child of the upload directory")
 
-    # Write file safely with 0o600 permissions
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(dest_path, flags, 0o600)
+    # Write file exclusively without following symlinks, enforcing exact 0o600 mode on the fd
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    dfd = os.open(resolved_dir, dir_flags)
     try:
-        with open(fd, "wb") as f:
+        try:
+            fd = os.open(sanitized_name, flags, 0o600, dir_fd=dfd)
+        except FileExistsError as err:
+            with contextlib.suppress(OSError):
+                if stat.S_ISLNK(os.stat(sanitized_name, dir_fd=dfd, follow_symlinks=False).st_mode):
+                    raise SecurityError(f"Refusing to write through symlink: {dest_path}") from err
+            raise
+        except OSError as err:
+            if err.errno == errno.ELOOP:
+                raise SecurityError(f"Refusing to follow symlink: {dest_path}") from err
+            raise
+        with os.fdopen(fd, "wb") as f:
+            os.fchmod(f.fileno(), 0o600)
             f.write(data)
     finally:
-        dest_path.chmod(0o600)
+        os.close(dfd)
 
     return dest_path

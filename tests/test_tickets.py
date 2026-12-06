@@ -291,6 +291,40 @@ async def test_open_window_cannot_revive_a_used_ticket(session):
     assert row.expires_at == NOW + timedelta(seconds=10)
 
 
+async def test_open_window_is_one_shot_and_cannot_revive_expired_ticket(session):
+    t = await create_ticket(
+        session,
+        session_id="voice:1",
+        channel="voice",
+        action="a",
+        args={},
+        summary="s",
+        now=NOW,
+        starts_at=NOW + timedelta(seconds=60),
+    )
+    assert await open_window(session, t.id, at=NOW + timedelta(seconds=8)) is True
+    opened_until = NOW + timedelta(seconds=18)
+    # Second call during the active window cannot extend it.
+    assert await open_window(session, t.id, at=NOW + timedelta(seconds=15)) is False
+    # Call after expiry cannot resurrect it.
+    assert await open_window(session, t.id, at=NOW + timedelta(seconds=30)) is False
+    row = (
+        await session.execute(select(PendingAction).where(PendingAction.id == t.id))
+    ).scalar_one()
+    assert row.expires_at == opened_until
+    assert (
+        await confirm_ticket(
+            session,
+            token=t.token,
+            session_id="voice:1",
+            action="a",
+            args={},
+            now=NOW + timedelta(seconds=19),
+        )
+        == "expired"
+    )
+
+
 async def test_run_confirmed_runs_the_stored_action_once(session):
     ran: list[Mapping[str, Any]] = []
 

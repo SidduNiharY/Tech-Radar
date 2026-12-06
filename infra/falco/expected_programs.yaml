@@ -4,7 +4,7 @@ services:
   parser: [python, ffprobe, ffmpeg]
   worker: [python, procrastinate]
   worker-bulk: [python, procrastinate]
-  clamav: [clamd]
+  clamav: [clamd, clamdscan]
   clamav-update: [freshclam]
   migrate: [alembic, python]
   postgres: [postgres, pg_isready, pg_dump, pg_restore, psql]
@@ -25,6 +25,7 @@ no_network:
 root_start:
   - postgres
   - squid
+  - ollama
   - clamav
   - clamav-update
 excluded_profiles:
