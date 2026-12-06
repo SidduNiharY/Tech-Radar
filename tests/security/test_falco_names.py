@@ -105,6 +105,14 @@ def test_peer_rule_only_looks_at_network_sockets():
     assert "fd.type in (ipv4, ipv6)" in _rule("TR connection outside allowed peers")["condition"]
 
 
+def test_write_rule_only_looks_at_files_and_directories():
+    # Socket FD reuse on postgres produced 87 WARNING alerts on fd.name=172.19.x.x->5432;
+    # scoping to file/directory preserves all real filesystem write alerts without socket noise.
+    rule = _rule("TR write outside tmpfs or volumes")
+    assert rule["priority"] == "WARNING"
+    assert "fd.type in (file, directory)" in rule["condition"]
+
+
 def test_no_network_rule_checks_ipv4_ipv6_only():
     # Local UNIX sockets (e.g. /run/clamav/clamd.ctl) must not fire CRITICAL,
     # while ANY IPv4/IPv6 connect (no private-net exemption) from parser/clamav still does.

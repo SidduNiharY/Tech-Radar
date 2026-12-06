@@ -7,7 +7,13 @@ FROM python:3.14.9-slim@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a0
 # old urllib3, msgpack and setuptools copies that scanners flag.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade \
-        apt=3.0.4 libapt-pkg7.0=3.0.4 zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
+        apt=3.0.4 \
+        libapt-pkg7.0=3.0.4 \
+        zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
+        openssl=3.5.10-1~deb13u1 \
+        libssl3t64=3.5.10-1~deb13u1 \
+        openssl-provider-legacy=3.5.10-1~deb13u1 \
+        libzstd1=1.5.7+dfsg-1+deb13u1 \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall --yes --no-input pip \
     && mkdir -p /app && chown 1000:1000 /app
@@ -71,7 +77,12 @@ FROM runtime AS parser
 # ffmpeg/ffprobe for the media checks (owner approval 2026-11-13), pinned.
 USER 0
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg=7:7.1.5-0+deb13u1 \
+    && apt-get install -y --no-install-recommends \
+        ffmpeg=7:7.1.6-0+deb13u1 \
+        libgssapi-krb5-2=1.21.3-5+deb13u2 \
+        libk5crypto3=1.21.3-5+deb13u2 \
+        libkrb5-3=1.21.3-5+deb13u2 \
+        libkrb5support0=1.21.3-5+deb13u2 \
     && rm -rf /var/lib/apt/lists/*
 USER 1000:1000
 COPY --from=parser-build /app /app

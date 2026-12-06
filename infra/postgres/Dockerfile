@@ -1,8 +1,17 @@
 FROM pgvector/pgvector:0.8.7-pg18@sha256:c29f30688a9ad961691bdf0ec1650717cc132a5814619d80f80463d6e4c42e47
-# pgaudit, plus the Debian 12 security fixes for apt (pinned exactly).
+# pgaudit, plus pinned Debian 12 security fixes (HIGH/CRITICAL in the base image).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        postgresql-18-pgaudit=18.0-3.pgdg12+1 apt=2.6.2 libapt-pkg6.0=2.6.2 \
+        postgresql-18-pgaudit=18.1-1.pgdg12+1 \
+        apt=2.6.2 \
+        libapt-pkg6.0=2.6.2 \
+        libpam-modules=1.5.2-6+deb12u3 \
+        libpam-modules-bin=1.5.2-6+deb12u3 \
+        libpam-runtime=1.5.2-6+deb12u3 \
+        libpam0g=1.5.2-6+deb12u3 \
+        libzstd1=1.5.4+dfsg2-5+deb12u1 \
+        zstd=1.5.4+dfsg2-5+deb12u1 \
+        zlib1g=1:1.2.13.dfsg-1+deb12u1 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /usr/local/bin/gosu
 # Replaces the Go gosu binary (deleted above, so scanners see it is gone and
