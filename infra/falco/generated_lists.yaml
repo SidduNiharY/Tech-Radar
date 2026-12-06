@@ -2,7 +2,7 @@
   items: [python]
 
 - list: tr_clamav_programs
-  items: [clamd]
+  items: [clamd, clamdscan]
 
 - list: tr_clamav-update_programs
   items: [freshclam]
