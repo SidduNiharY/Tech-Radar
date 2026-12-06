@@ -147,6 +147,36 @@ def test_remove_if_same_removes_only_the_checked_inode(tmp_path: Path) -> None:
     assert not (tmp_path / (hashlib.sha256(PDF + b"2").hexdigest() + ".pdf")).exists()
 
 
+def test_remove_if_same_guards_against_reused_inode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On Linux ext4, unlinking and recreating a file can reuse the freed st_ino immediately.
+    name = write_private(tmp_path, PDF, "pdf")
+    _data, st = read_private(tmp_path, name, max_bytes=1000)
+    real_stat = os.stat
+
+    def reused_inode_stat(path, *args, **kwargs):
+        cur = real_stat(path, *args, **kwargs)
+        return os.stat_result(
+            (
+                cur.st_mode,
+                st.st_ino,
+                st.st_dev,
+                cur.st_nlink,
+                cur.st_uid,
+                cur.st_gid,
+                st.st_size + 1,
+                cur.st_atime,
+                cur.st_mtime,
+                cur.st_ctime,
+            )
+        )
+
+    monkeypatch.setattr(os, "stat", reused_inode_stat)
+    remove_if_same(tmp_path, name, st)
+    assert (tmp_path / name).exists()
+
+
 @pytest.mark.parametrize("ext", ["png", "jpg"])
 def test_mock_screenshots_are_hash_named_too(tmp_path: Path, ext: str) -> None:
     # Phase 8 Task 5: the bot drops `mock` scorecards as <sha256>.png / .jpg.

@@ -132,7 +132,19 @@ def remove_if_same(folder: Path, name: str, st: os.stat_result) -> None:
             now = os.stat(name, dir_fd=dfd, follow_symlinks=False)
         except FileNotFoundError:
             return
-        if (now.st_ino, now.st_dev) == (st.st_ino, st.st_dev):
+        if (
+            now.st_ino,
+            now.st_dev,
+            now.st_size,
+            now.st_mtime_ns,
+            now.st_ctime_ns,
+        ) == (
+            st.st_ino,
+            st.st_dev,
+            st.st_size,
+            st.st_mtime_ns,
+            st.st_ctime_ns,
+        ):
             os.unlink(name, dir_fd=dfd)
     finally:
         os.close(dfd)
