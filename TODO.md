@@ -1,6 +1,6 @@
 # TechRadar Brain: TODO
 
-**Status date:** 2026-12-06 · **Branch:** `fix/b5-real-gates` (never merge to `main` without the owner) · **Rough progress:** backend phases 1–12 consolidated & hardened on Mac; TUF DB/gate runs and web frontend next.
+**Status date:** 2026-12-06 · **Branch:** `develop` (protected integration branch; PRs from `phase/*` / `fix/*` / `security/*` merge into `develop`; `main` updates only via gate-verified PR) · **Rough progress:** backend phases 1–12 consolidated & hardened on Mac; TUF DB/gate runs and web frontend next.
 
 This file is the tracker. The task details are in the phase plans under `docs/superpowers/plans/`. The brief for Antigravity is [`implementations.md`](implementations.md). Server steps are in `TODO_TUF_AND_MAC.md`; gate sign-offs are in `docs/security/gates.md`.
 

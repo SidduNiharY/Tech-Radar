@@ -1,0 +1,5 @@
+# Verified false positives from unit test fixtures only (zero real secrets).
+# tests/api/conftest.py line 17: placeholder unit-test service header string.
+c757112b57d6d1eaba5ebd56ed4b980ac65f47d4:tests/api/conftest.py:generic-api-key:17
+# tests/exams/test_answer_keys.py line 72: placeholder PDF filename in notice assertion.
+3e04dfe74cee23cfa487d9d8fbe99002f6ff3fbb:tests/exams/test_answer_keys.py:generic-api-key:72

@@ -25,7 +25,8 @@ TechRadar Brain is a local-first learning system and personal AI second brain th
 13. **Integrity:** Never disable, bypass, or weaken a security test to make it pass.
 
 ## 4. Workflow
-One task, one commit. Always run `make lint test` before committing.
+- **Branching:** `main` (protected, gate-verified only) ← PR after `make gate-N` ← `develop` (protected integration branch) ← short-lived PR branches (`phase/<N>-<area>`, `feat/<area>`, `fix/<issue>`, `security/<control>`, `docs/<topic>`). Never push directly to `main` or `develop`.
+- **Commits:** One task, one commit. Always run `make lint test` and `uv run --no-sync lint-imports` before committing.
 
 ## 5. Allowed MCP Servers
 <!-- mcp-allowlist:start -->
