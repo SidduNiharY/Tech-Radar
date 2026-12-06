@@ -84,6 +84,35 @@ async def test_invalid_callback_data_answered_with_error() -> None:
     query.answer.assert_called_once_with("Invalid request.")
 
 
+@pytest.mark.asyncio
+async def test_stranger_invalid_callback_gets_no_error_text() -> None:
+    """SEC-26: owner check runs before callback parsing; strangers never get 'Invalid request.'."""
+    query = MagicMock()
+    query.data = "invalid:format:too:many:args"
+    query.from_user.id = 999
+    query.answer = AsyncMock()
+
+    update = MagicMock()
+    update.callback_query = query
+
+    context = MagicMock()
+    context.application.bot_data = {"owner_id": 123}
+
+    await handle_callback_query(update, context)
+    query.answer.assert_called_once_with()
+
+
+@pytest.mark.parametrize("data", ["qrel:5", "qdel:5", "qrel_ok:5"])
+async def test_quarantine_callback_refuses_non_owner_chat(monkeypatch, data: str) -> None:
+    calls = AsyncMock()
+    for name in _ACTING:
+        monkeypatch.setattr(callbacks, name, calls)
+    update, context, query, opened = _quarantine_ctx(123, data, chat=999)
+    await handle_callback_query(update, context)
+    assert opened == [] and calls.await_count == 0
+    query.answer.assert_called_once_with("Not available.")
+
+
 # --- quarantine (Phase 2c Task 10; release through a ticket since Phase 4 Task 2b) -----
 
 CHAT = 123

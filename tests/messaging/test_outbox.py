@@ -117,7 +117,7 @@ async def test_enqueue_and_send_marks_sent(
         await enqueue_message(session, 42, "hi", purpose="answer")
         await session.commit()
 
-    sent_count = await send_pending(fake_bot, outbox_session_factory)
+    sent_count = await send_pending(fake_bot, outbox_session_factory, owner_id=42)
     assert sent_count == 1
     assert len(fake_bot.sent) == 1
     assert fake_bot.sent[0]["link_preview_disabled"] is True

@@ -104,3 +104,35 @@ def test_null_bytes_and_non_printable_rejected(tmp_path: Path) -> None:
 
     with pytest.raises((ValueError, SecurityError), match="Non-printable"):
         sanitize_upload_filename("test\x07bell.pdf")
+
+
+def test_upload_refuses_symlink_and_existing_file(tmp_path: Path) -> None:
+    """SEC-57: O_NOFOLLOW | O_CREAT | O_EXCL blocks symlinks and overwrites."""
+    target = tmp_path / "target.pdf"
+    target.write_bytes(b"original")
+    link = tmp_path / "linked.pdf"
+    link.symlink_to(target)
+
+    with pytest.raises(SecurityError):
+        save_library_upload("linked.pdf", b"overwrite", tmp_path)
+    assert target.read_bytes() == b"original"
+
+    dangling = tmp_path / "dangling.pdf"
+    dangling.symlink_to(tmp_path / "nonexistent.pdf")
+    with pytest.raises(SecurityError):
+        save_library_upload("dangling.pdf", b"new", tmp_path)
+    assert not (tmp_path / "nonexistent.pdf").exists()
+
+    with pytest.raises(FileExistsError):
+        save_library_upload("target.pdf", b"clobber", tmp_path)
+    assert target.read_bytes() == b"original"
+
+
+def test_upload_refuses_symlink_directory(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    link_dir = tmp_path / "link_dir"
+    link_dir.symlink_to(real_dir)
+    with pytest.raises(SecurityError):
+        save_library_upload("doc.pdf", b"data", link_dir)
+    assert list(real_dir.iterdir()) == []

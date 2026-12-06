@@ -99,10 +99,10 @@ def may_send(msg: Outbox, owner_id: int | None, approved_groups: frozenset[int])
     (`approved_groups`, empty while group mode is off), and then only a `GROUP_MESSAGE_KINDS`
     message: a plain text with no buttons, or a quiz poll. So a row that names a group by
     mistake can never carry the owner's notes, answers, library, review items or predictions.
-    Without an `owner_id`, group messages and polls are never sent.
+    Without an `owner_id`, no message is ever sent (fail closed).
     """
     if owner_id is None:
-        return msg.purpose not in GROUP_MESSAGE_KINDS and msg.kind != "poll"
+        return False
     if msg.chat_id == owner_id:
         return msg.kind != "poll"
     if msg.chat_id not in approved_groups or msg.purpose not in GROUP_MESSAGE_KINDS:

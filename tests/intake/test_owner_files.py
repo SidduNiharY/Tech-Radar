@@ -35,6 +35,30 @@ def test_write_same_content_twice_is_one_file(tmp_path: Path) -> None:
     assert len(list(tmp_path.iterdir())) == 1
 
 
+def test_write_refuses_existing_hard_linked_file(tmp_path: Path) -> None:
+    """SEC-57: an existing file with st_nlink > 1 at the hash name must raise UnsafeFile."""
+    folder = tmp_path / "in"
+    folder.mkdir()
+    elsewhere = tmp_path / "other.pdf"
+    elsewhere.write_bytes(PDF)
+    name = hashlib.sha256(PDF).hexdigest() + ".pdf"
+    os.link(elsewhere, folder / name)
+    with pytest.raises(UnsafeFile):
+        write_private(folder, PDF, "pdf")
+    assert sorted(p.name for p in folder.iterdir()) == [name]
+
+
+def test_write_refuses_existing_same_size_mismatched_content(tmp_path: Path) -> None:
+    """SEC-57: an existing same-length file whose bytes differ from data must raise UnsafeFile."""
+    name = hashlib.sha256(PDF).hexdigest() + ".pdf"
+    tampered = b"Y" * len(PDF)
+    (tmp_path / name).write_bytes(tampered)
+    with pytest.raises(UnsafeFile):
+        write_private(tmp_path, PDF, "pdf")
+    assert (tmp_path / name).read_bytes() == tampered
+    assert sorted(p.name for p in tmp_path.iterdir()) == [name]
+
+
 def test_write_refuses_unknown_extension(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         write_private(tmp_path, PDF, "../x")  # type: ignore[arg-type]

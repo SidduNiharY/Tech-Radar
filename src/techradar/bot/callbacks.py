@@ -56,17 +56,21 @@ async def handle_callback_query(
     if not query or not query.data:
         return
 
+    owner_id = context.application.bot_data.get("owner_id")
+    if owner_id is None or query.from_user is None or query.from_user.id != owner_id:
+        logger.warning(
+            "Ignored callback query from non-owner %s",
+            getattr(query.from_user, "id", None),
+        )
+        await query.answer()
+        return
+
     parsed = parse_callback(query.data)
     if not parsed:
         await query.answer("Invalid request.")
         return
 
     action, args = parsed
-    owner_id = context.application.bot_data.get("owner_id")
-    if query.from_user.id != owner_id:
-        logger.warning("Ignored callback query from non-owner %s", query.from_user.id)
-        await query.answer()
-        return
     # --- Phase 9: no button works from a group chat, not even the owner's own tap (SEC-26) ---
     if query.message is not None and is_group_chat(query.message.chat):
         logger.warning("Ignored callback query from group chat %s", query.message.chat.id)
@@ -208,12 +212,16 @@ async def _quarantine_callback(query: Any, bot_data: Any, action: str, item_id: 
     `qrel:<id>` stores a ticket for this chat (`tg:<chat_id>`, 60 s) and shows `tk:<ticket>`;
     `tk:<ticket>` runs that ticket's stored action once (techradar.tickets).
     """
+    message = query.message
+    owner_id = bot_data.get("owner_id")
+    if message is None or owner_id is None or message.chat.id != owner_id:
+        await query.answer(INVALID_ANSWER if action == "tk" else "Not available.")
+        return
     if action == "qrel_ok":
         await query.answer("That button expired. Press Release again.")
         return
     session_factory = bot_data.get("session_factory")
-    message = query.message
-    if session_factory is None or message is None:
+    if session_factory is None:
         await query.answer("Not available yet.")
         return
     session_id = tg_session_id(message.chat.id)
