@@ -132,6 +132,41 @@ async def test_ticket_actions_refuse_bad_args_without_a_query(args: dict[str, ob
     assert await delete_action(session, args) == "Nothing to delete."
 
 
+async def test_delete_action_calls_delete_item_without_library_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirmed `quarantine.delete` tickets run `delete_item` cleanly (no `library_dir` arg).
+
+    `delete_item` only deletes from `data/quarantine`; worker-bulk's `purge_deleted_held_docs`
+    removes the library original and rows afterwards.
+    """
+    from techradar.db.models import QuarantineItem
+    from techradar.library import quarantine as qmod
+
+    qdir = tmp_path / "quarantine"
+    qdir.mkdir()
+    held = _held(qdir)
+    item = QuarantineItem(
+        id=5,
+        job_id="1" * 32,
+        path=str(held),
+        origin="library",
+        reasons=["macros"],
+    )
+    res = MagicMock()
+    res.scalar_one_or_none.return_value = item
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=res)
+    session.flush = AsyncMock()
+    monkeypatch.setattr(qmod, "_data_dir", lambda: tmp_path)
+
+    msg = await delete_action(session, {"id": 5})
+    assert msg == "Deleted."
+    assert not held.exists()
+    assert item.deleted_at is not None
+    session.flush.assert_awaited_once()
+
+
 # --- safe delete ----------------------------------------------------------------
 
 

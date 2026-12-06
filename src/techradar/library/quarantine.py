@@ -289,7 +289,6 @@ async def delete_action(session: AsyncSession, args: Mapping[str, Any]) -> str:
         session,
         item_id,
         quarantine_dir=data / "quarantine",
-        library_dir=data / "library",
         now=datetime.now(UTC),
     )
     logger.info("quarantine delete %s: %s", item_id, outcome)
