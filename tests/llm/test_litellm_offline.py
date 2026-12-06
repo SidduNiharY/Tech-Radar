@@ -38,11 +38,11 @@ def test_importing_techradar_llm_never_fetches_remote_cost_map() -> None:
         "assert os.environ.get('LITELLM_LOCAL_MODEL_COST_MAP') == 'True'\n"
         "assert mod.litellm is not None\n"
         "from litellm.litellm_core_utils import get_model_cost_map as gcm\n"
-        "info = gcm._cost_map_source_info\n"
-        "assert info.source == 'local', info\n"
-        "assert info.is_env_forced is True, info\n"
-        "assert info.url is None, info\n"
-        "assert info.fallback_reason is None, info\n"
+        "info = gcm.get_model_cost_map_source_info()\n"
+        "assert info['source'] == 'local', info\n"
+        "assert info['is_env_forced'] is True, info\n"
+        "assert info['url'] is None, info\n"
+        "assert info['fallback_reason'] is None, info\n"
         "assert calls == [], calls\n"
     )
 
