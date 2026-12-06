@@ -93,3 +93,21 @@ async def test_question_is_sanitized_and_kept_on_one_line() -> None:
     fake = FakeCompleter([json.dumps({"question": "What​ is\n the‮ CRR?"})])
     assert await make_book_evals(fake, session, 1, n=1) == 1  # type: ignore[arg-type]
     assert session.added[0].question == "What is the CRR?"
+
+
+async def test_transient_model_error_skips_chunk_and_continues() -> None:
+    class FlakyCompleter(FakeCompleter):
+        def __init__(self, responses: list[str]) -> None:
+            super().__init__(responses)
+            self.n = 0
+
+        async def complete(self, *args: Any, **kwargs: Any) -> Any:
+            self.n += 1
+            if self.n == 1:
+                raise ConnectionError("ollama timeout")
+            return await super().complete(*args, **kwargs)
+
+    session = _EvalSession(2)
+    fake = FlakyCompleter([json.dumps({"question": "What is monetary policy?"})])
+    assert await make_book_evals(fake, session, 1, n=2) == 1  # type: ignore[arg-type]
+    assert [e.question for e in session.added] == ["What is monetary policy?"]

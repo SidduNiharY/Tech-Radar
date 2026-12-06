@@ -143,6 +143,14 @@ async def make_book_evals(
         except LLMOutputError:
             logger.info("no valid question for chunk %d of doc %d", chunk.id, doc_id)
             continue
+        except Exception as exc:
+            logger.warning(
+                "book eval call failed for chunk %d of doc %d (%s)",
+                chunk.id,
+                doc_id,
+                type(exc).__name__,
+            )
+            continue
         question = clean_question(draft.question)
         if question is None:
             logger.warning("question for chunk %d of doc %d rejected", chunk.id, doc_id)

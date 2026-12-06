@@ -541,16 +541,21 @@ async def index_library_chapters_job(doc_id: int) -> None:
 
 
 # --- summaries (Phase 2c Task 7) ---------------------------------------------------
-# One run per doc, not one for all books: the lock and the queueing lock are `summ:<doc id>`,
-# set when the job is deferred (`_queue_summaries`, also used by the night deferral below), so
-# a long book no longer holds every other book back and duplicates for one doc never pile up.
+# One shared execution lock (`SUMMARIZE_LOCK`) keeps two books from ever overlapping on the
+# local GPU even if worker concurrency > 1, while a per-doc `queueing_lock` (`summ:<doc id>`)
+# still lets multiple books queue at once and prevents duplicate jobs for the same doc.
 # The job works only inside the night window: it asks before each chapter, and when the window
 # closes (or a chapter failed and is due another try) it queues itself for the next window.
 
+SUMMARIZE_LOCK = "summarize_chapters"
+
 
 async def _queue_summaries(doc_id: int, *, when: datetime | None = None) -> None:
-    """Defer the summarize job for one doc, with its own lock; `when` is the earliest start."""
-    options: dict[str, object] = {"lock": f"summ:{doc_id}", "queueing_lock": f"summ:{doc_id}"}
+    """Defer the summarize job for one doc: shared execution lock, per-doc queueing lock."""
+    options: dict[str, object] = {
+        "lock": SUMMARIZE_LOCK,
+        "queueing_lock": f"summ:{doc_id}",
+    }
     if when is not None:
         options["schedule_at"] = when
     try:
@@ -560,11 +565,11 @@ async def _queue_summaries(doc_id: int, *, when: datetime | None = None) -> None
 
 
 async def _defer_summaries(when: datetime, kwargs: dict[str, Any]) -> None:
-    """`night_only`'s deferral outside the window: same job, same arguments, per-doc locks."""
+    """`night_only`'s deferral outside the window: same job, same arguments and locks."""
     await _queue_summaries(int(kwargs["doc_id"]), when=when)
 
 
-@app.task(queue=NIGHT_QUEUE, name="summarize_chapters_job")
+@app.task(queue=NIGHT_QUEUE, lock=SUMMARIZE_LOCK, name="summarize_chapters_job")
 @night_only(task_name="summarize_chapters_job", defer=_defer_summaries)
 async def summarize_chapters_job(doc_id: int) -> None:
     """Summarise a doc's chapters into the vault, then make it ready (night window only)."""

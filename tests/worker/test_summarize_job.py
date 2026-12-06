@@ -21,9 +21,10 @@ def test_summarize_job_declaration():
     assert app.tasks["summarize_chapters_job"] is summarize_chapters_job
 
 
-def test_summarize_job_has_no_global_lock():
-    # one global lock made every other book wait: the lock is per doc, set when deferring
-    assert not summarize_chapters_job.lock
+def test_summarize_job_has_shared_execution_lock():
+    # One shared execution lock keeps two books from overlapping on the local GPU even if
+    # worker concurrency > 1; per-doc queueing_lock is set when deferring so books still queue.
+    assert summarize_chapters_job.lock == "summarize_chapters"
 
 
 def test_night_only_gets_the_exact_task_name():
@@ -59,22 +60,25 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
     return rec
 
 
-async def test_queue_summaries_uses_a_per_doc_lock_and_queueing_lock(recorder: _Recorder):
+async def test_queue_summaries_uses_shared_lock_and_per_doc_queueing_lock(recorder: _Recorder):
     await tasks._queue_summaries(7)
-    assert recorder.options == [{"lock": "summ:7", "queueing_lock": "summ:7"}]
+    assert recorder.options == [{"lock": "summarize_chapters", "queueing_lock": "summ:7"}]
     assert recorder.deferred == [{"doc_id": 7}]
 
 
 async def test_queue_summaries_with_a_time_keeps_the_locks(recorder: _Recorder):
     when = datetime(2026, 11, 15, 1, 0, tzinfo=UTC)
     await tasks._queue_summaries(7, when=when)
-    assert recorder.options == [{"lock": "summ:7", "queueing_lock": "summ:7", "schedule_at": when}]
+    assert recorder.options == [
+        {"lock": "summarize_chapters", "queueing_lock": "summ:7", "schedule_at": when}
+    ]
 
 
-async def test_two_docs_get_two_locks(recorder: _Recorder):
+async def test_two_docs_share_execution_lock_with_distinct_queueing_locks(recorder: _Recorder):
     await tasks._queue_summaries(1)
     await tasks._queue_summaries(2)
-    assert {o["lock"] for o in recorder.options} == {"summ:1", "summ:2"}
+    assert {o["lock"] for o in recorder.options} == {"summarize_chapters"}
+    assert {o["queueing_lock"] for o in recorder.options} == {"summ:1", "summ:2"}
 
 
 async def test_queue_summaries_swallows_a_duplicate(monkeypatch: pytest.MonkeyPatch):
@@ -83,11 +87,11 @@ async def test_queue_summaries_swallows_a_duplicate(monkeypatch: pytest.MonkeyPa
     await tasks._queue_summaries(7)  # no exception: one is already waiting
 
 
-async def test_night_only_deferral_keeps_the_per_doc_locks(recorder: _Recorder):
+async def test_night_only_deferral_keeps_the_locks(recorder: _Recorder):
     # `night_only` calls this when the job starts outside the window
     when = datetime(2026, 11, 15, 1, 0, tzinfo=UTC)
     await tasks._defer_summaries(when, {"doc_id": 9})
-    assert recorder.options[0]["lock"] == "summ:9"
+    assert recorder.options[0]["lock"] == "summarize_chapters"
     assert recorder.options[0]["queueing_lock"] == "summ:9"
     assert recorder.options[0]["schedule_at"] == when
     assert recorder.deferred == [{"doc_id": 9}]
@@ -135,7 +139,7 @@ async def test_job_redefers_for_the_next_window_when_chapters_remain(
     )
     await _inner_job()(doc_id=5)
     [opts] = recorder.options
-    assert opts["lock"] == "summ:5" and opts["queueing_lock"] == "summ:5"
+    assert opts["lock"] == "summarize_chapters" and opts["queueing_lock"] == "summ:5"
     when = opts["schedule_at"]
     assert when.tzinfo is not None
     local = when.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Kolkata"))
