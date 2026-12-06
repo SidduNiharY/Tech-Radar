@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from techradar.api.routes import (
     ask,
     exams,
+    jarvis,
     library,
     models,
     models_admin,
@@ -33,6 +34,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     models.router,
     models_admin.router,
     tickets.router,
+    jarvis.router,
     voice.router,
     world.router,
     exams.router,

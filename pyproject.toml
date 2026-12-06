@@ -145,3 +145,9 @@ type = "forbidden"
 source_modules = ["techradar.exams"]
 forbidden_modules = ["docling", "rapidocr", "techradar.parser"]
 
+[[tool.importlinter.contracts]]
+name = "Contract 9: the Jarvis router sees my words only (Phase 12 Task 2, SEC-45)"
+type = "forbidden"
+source_modules = ["techradar.jarvis.router"]
+forbidden_modules = ["techradar.rag", "techradar.pipeline", "techradar.library", "techradar.briefing", "techradar.parser", "techradar.intake"]
+

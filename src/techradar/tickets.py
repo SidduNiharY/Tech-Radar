@@ -29,6 +29,7 @@ from sqlalchemy import Update, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import PendingAction
+from techradar.jarvis.actions import TAP_ACTION_MAP
 from techradar.library.quarantine import delete_action, release_action
 
 Channel = Literal["web", "telegram", "voice"]
@@ -58,6 +59,10 @@ class Ticket(BaseModel):
 ACTIONS: dict[str, Action] = {
     "quarantine.release": release_action,
     "quarantine.delete": delete_action,
+    # Phase 12: only the web taps. Jarvis's voice writes (jarvis.plan_add, ...) are not here on
+    # purpose: they run only through techradar.jarvis.tools.answer_ticket, which applies the
+    # write limit and records them in jarvis_writes.
+    **TAP_ACTION_MAP,
 }
 
 # Phase 10: actions that also need the owner's typed confirmation ("<role>:<tag>"). They are

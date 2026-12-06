@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import StudySession, TopicMastery, UserSettings
-from techradar.jarvis.skill_impl.result import SkillReply
+from techradar.jarvis.skills import SkillResult
 
 DEFAULT_TARGETS = {"dev": 600, "gate": 300, "gov": 420, "current": 105, "english": 140}
 LEVELS = ["new", "learning", "exam_ready", "mastered"]
@@ -37,7 +37,7 @@ async def _weakest_topic(session: AsyncSession) -> str | None:
     return worst[1] if worst else None
 
 
-async def run(session: AsyncSession, now: datetime, *, goal: str | None = None) -> SkillReply:
+async def run(session: AsyncSession, now: datetime, *, goal: str | None = None) -> SkillResult:
     day = now.date()
     monday = day - timedelta(days=day.weekday())
     week_start = datetime.combine(monday, time.min, now.tzinfo)
@@ -56,4 +56,4 @@ async def run(session: AsyncSession, now: datetime, *, goal: str | None = None) 
     weak = await _weakest_topic(session)
     if weak and goal is None:
         say += f" The topic that slipped most is {weak}."
-    return SkillReply(say=say)
+    return SkillResult(say=say)

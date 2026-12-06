@@ -3,11 +3,11 @@
 Everything is read from Postgres (today's briefing, due cards, revisions, topic mastery, topic
 sources, topic weights) and one row is written: today's `jarvis_greetings` row.
 
-WIRING(claude): `Suggestion.call` is a plain `{"skill": ..., "args": {...}}` dict until the
-router's `SkillCall` exists (Task 2). `GET /v1/jarvis/greeting` (api-voice, Task 4) reads
+`Suggestion.call` is a `SkillCall` built here by code, never from content: a briefing item can
+only pick one of the fixed `Section` values. `POST /v1/jarvis/greeting` (Task 4) reads
 `jarvis_greetings`, adds the device to `shown_devices`, and uses `is_quiet_hours` so that
-voice-live does not speak a greeting in quiet hours. Accepting a `no_source` suggestion is
-the `jarvis.keep_source` write and needs a ticket (Task 3).
+voice-live does not speak a greeting in quiet hours (a POST, because it writes: SEC-54).
+Accepting a `no_source` suggestion is the `jarvis.keep_source` write and needs a ticket (Task 3).
 """
 
 from __future__ import annotations
@@ -33,8 +33,17 @@ from techradar.db.models import (
 )
 from techradar.feedback.weights import is_favourite
 from techradar.hostsec.alerts import parse_quiet_hours
+from techradar.jarvis.skills import (
+    ExamsArgs,
+    NewsArgs,
+    PlanArgs,
+    ProgressArgs,
+    QuizArgs,
+    Skill,
+    SkillCall,
+)
 from techradar.practice.flashcards import due_cards
-from techradar.schemas.pipeline import NoLinks
+from techradar.schemas.pipeline import NoLinks, Section
 
 SuggestionKind = Literal[
     "news", "due_cards", "revision", "weak_topic", "no_source", "outside_usual"
@@ -52,7 +61,7 @@ PRIORITY: tuple[SuggestionKind, ...] = ("news", "due_cards", "revision", "weak_t
 class Suggestion(BaseModel):
     kind: SuggestionKind
     text: Annotated[NoLinks, Field(min_length=1, max_length=160)]
-    call: dict[str, Any] | None = None
+    call: SkillCall | None = None
 
 
 class Greeting(BaseModel):
@@ -146,7 +155,7 @@ async def collect_candidates(session: AsyncSession, now: datetime) -> list[Sugge
                 kind="news",
                 text=f"{_plural(len(exam_news), 'news story is', 'news stories are')} "
                 "relevant to your exams.",
-                call={"skill": "news", "args": {}},
+                call=SkillCall(skill=Skill.NEWS, args=NewsArgs()),
             )
         )
 
@@ -156,7 +165,7 @@ async def collect_candidates(session: AsyncSession, now: datetime) -> list[Sugge
             Suggestion(
                 kind="due_cards",
                 text=f"{_plural(len(due), 'flashcard is', 'flashcards are')} due.",
-                call={"skill": "quiz", "args": {"kind": "cards"}},
+                call=SkillCall(skill=Skill.QUIZ, args=QuizArgs(kind="cards")),
             )
         )
 
@@ -172,7 +181,7 @@ async def collect_candidates(session: AsyncSession, now: datetime) -> list[Sugge
             Suggestion(
                 kind="revision",
                 text=f"{_plural(revisions, 'revision is', 'revisions are')} due today.",
-                call={"skill": "plan", "args": {"op": "read"}},
+                call=SkillCall(skill=Skill.PLAN, args=PlanArgs(op="read")),
             )
         )
 
@@ -190,7 +199,7 @@ async def collect_candidates(session: AsyncSession, now: datetime) -> list[Sugge
             Suggestion(
                 kind="weak_topic",
                 text=f"{worst[1]} has slipped since last week. Want a quick practice?",
-                call={"skill": "progress", "args": {}},
+                call=SkillCall(skill=Skill.PROGRESS, args=ProgressArgs()),
             )
         )
 
@@ -210,7 +219,7 @@ async def collect_candidates(session: AsyncSession, now: datetime) -> list[Sugge
             Suggestion(
                 kind="no_source",
                 text=f"{row[0]} has no material yet. Add {row[1]}?",
-                call={"skill": "exams", "args": {"op": "progress"}},
+                call=SkillCall(skill=Skill.EXAMS, args=ExamsArgs(op="progress")),
             )
         )
 
@@ -225,18 +234,22 @@ async def collect_candidates(session: AsyncSession, now: datetime) -> list[Sugge
             Suggestion(
                 kind="outside_usual",
                 text=f"Something different: a {outside} story you don't usually read.",
-                call={"skill": "news", "args": {"section": outside}},
+                call=SkillCall(skill=Skill.NEWS, args=NewsArgs(section=Section(outside))),
             )
         )
     return out
 
 
+_SECTIONS = frozenset(s.value for s in Section)
+
+
 def _first_outside_usual(
     items: Sequence[Mapping[str, Any]], weights: Mapping[str, float]
 ) -> str | None:
+    """A section name, and only one of the fixed `Section` values (items are content)."""
     for item in items:
         section = item.get("section")
-        if not isinstance(section, str) or item.get("exam_tags"):
+        if section not in _SECTIONS or item.get("exam_tags"):
             continue
         if not is_favourite({"topic": section}, weights):
             return section

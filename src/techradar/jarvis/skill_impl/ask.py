@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import LibraryDoc
-from techradar.jarvis.skill_impl.result import SkillReply
+from techradar.jarvis.skills import SkillResult
 
 Answerer = Callable[[str, int | None], Awaitable[str | None]]
 
@@ -46,14 +46,14 @@ async def run(
     question: str,
     book: str | None = None,
     answer: Answerer | None = None,
-) -> SkillReply:
+) -> SkillResult:
     doc_id: int | None = None
     if book:
         doc = await find_book(session, book)
         if doc is None:
-            return SkillReply(say=f"I can't find a book called {book} in your library.")
+            return SkillResult(say=f"I can't find a book called {book} in your library.")
         doc_id = doc.id
     text = await answer(question, doc_id) if answer is not None else None
     if text is None:
-        return SkillReply(say="Let me think about that.", slow=True, doc_id=doc_id)
-    return SkillReply(say=text, doc_id=doc_id)
+        return SkillResult(say="Let me think about that.", slow=True, doc_id=doc_id)
+    return SkillResult(say=text, doc_id=doc_id)

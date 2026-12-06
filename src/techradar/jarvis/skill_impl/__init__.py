@@ -1,12 +1,12 @@
 """The ten read-only Jarvis skills and a plain registry from skill name to function.
 
-Every function is `async def run(session, now, **args) -> SkillReply` and only SELECTs.
+Every function is `async def run(session, now, **args) -> SkillResult` and only SELECTs.
 Everything that changes data (plan add/move/remove, mark a chapter read, saving a teach
 session, recording quiz answers, keeping a source) is a write: it needs a ticket and is not here.
 
-WIRING(claude): the router (Task 2) validates the arguments with its models and calls
-`READ_SKILLS[skill.value](session, now, **args)`; `now` is the owner's local time. The
-write side of plan, library, teach and quiz goes through `execute` and tickets (Task 3).
+The router (techradar.jarvis.router) validates the arguments with the models in
+techradar.jarvis.skills; techradar.jarvis.tools adapts these functions to `SKILLS` and adds the
+write proposals, which run only through tickets (Task 3). `now` is the owner's local time.
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from techradar.jarvis.skill_impl import (
     status,
     teach,
 )
-from techradar.jarvis.skill_impl.result import SkillReply
+from techradar.jarvis.skills import SkillResult
 
-ReadSkill = Callable[..., Awaitable[SkillReply]]
+ReadSkill = Callable[..., Awaitable[SkillResult]]
 
 READ_SKILLS: dict[str, ReadSkill] = {
     "news": news.run,
@@ -42,4 +42,4 @@ READ_SKILLS: dict[str, ReadSkill] = {
     "status": status.run,
 }
 
-__all__ = ["READ_SKILLS", "ReadSkill", "SkillReply"]
+__all__ = ["READ_SKILLS", "ReadSkill", "SkillResult"]

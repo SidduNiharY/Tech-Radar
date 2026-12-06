@@ -57,4 +57,4 @@ def test_the_worker_image_serves_the_night_queue() -> None:
     from pathlib import Path
 
     dockerfile = Path("infra/docker/Dockerfile").read_text()
-    assert '"--queues=llm,io,night", "--concurrency=1"' in dockerfile
+    assert '"--queues=llm,io,night,jarvis", "--concurrency=1"' in dockerfile
