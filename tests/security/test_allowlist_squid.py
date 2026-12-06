@@ -30,3 +30,12 @@ def test_no_entry_covered_by_a_dotted_parent():
         if x != p and (x == p[1:] or x.endswith(p) or (x.startswith(".") and x[1:].endswith(p)))
     ]
     assert covered == []
+
+
+def test_squid_disables_icmp_pinger():
+    # CAP_NET_RAW is dropped; disabling pinger prevents Squid from spawning /usr/lib/squid/pinger.
+    conf = Path("infra/squid/squid.conf").read_text(encoding="utf-8")
+    lines = [
+        ln.strip() for ln in conf.splitlines() if ln.strip() and not ln.strip().startswith("#")
+    ]
+    assert "pinger_enable off" in lines
