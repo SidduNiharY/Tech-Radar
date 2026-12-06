@@ -53,8 +53,30 @@ def test_runtime_stage_drops_pip():
 
 def test_runtime_stage_pins_debian_security_fixes():
     runtime = stages()["runtime"]
-    for pin in ("apt=3.0.4", "libapt-pkg7.0=3.0.4", "zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1"):
+    for pin in (
+        "apt=3.0.4",
+        "libapt-pkg7.0=3.0.4",
+        "zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1",
+        "openssl=3.5.10-1~deb13u1",
+        "libssl3t64=3.5.10-1~deb13u1",
+        "openssl-provider-legacy=3.5.10-1~deb13u1",
+        "libzstd1=1.5.7+dfsg-1+deb13u1",
+    ):
         assert pin in runtime, pin
+    # krb5 libs belong in parser (pulled in by ffmpeg), never runtime.
+    assert "libkrb5-3" not in runtime
+
+
+def test_parser_stage_pins_ffmpeg_and_krb5_security_fixes():
+    parser = stages()["parser"]
+    for pin in (
+        "ffmpeg=7:7.1.6-0+deb13u1",
+        "libgssapi-krb5-2=1.21.3-5+deb13u2",
+        "libk5crypto3=1.21.3-5+deb13u2",
+        "libkrb5-3=1.21.3-5+deb13u2",
+        "libkrb5support0=1.21.3-5+deb13u2",
+    ):
+        assert pin in parser, pin
 
 
 def test_uv_downloads_are_cached_between_builds():
@@ -78,7 +100,18 @@ def test_postgres_image_replaces_gosu_and_pins_apt_fixes():
     assert "infra/postgres/gosu /usr/local/bin/gosu" in text
     shim = (ROOT / "infra" / "postgres" / "gosu").read_text(encoding="utf-8")
     assert "exec setpriv" in shim and "--init-groups" in shim
-    for pin in ("apt=2.6.2", "libapt-pkg6.0=2.6.2"):
+    for pin in (
+        "postgresql-18-pgaudit=18.1-1.pgdg12+1",
+        "apt=2.6.2",
+        "libapt-pkg6.0=2.6.2",
+        "libpam-modules=1.5.2-6+deb12u3",
+        "libpam-modules-bin=1.5.2-6+deb12u3",
+        "libpam-runtime=1.5.2-6+deb12u3",
+        "libpam0g=1.5.2-6+deb12u3",
+        "libzstd1=1.5.4+dfsg2-5+deb12u1",
+        "zstd=1.5.4+dfsg2-5+deb12u1",
+        "zlib1g=1:1.2.13.dfsg-1+deb12u1",
+    ):
         assert pin in text, pin
 
 
