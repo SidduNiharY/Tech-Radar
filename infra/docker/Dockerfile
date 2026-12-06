@@ -86,5 +86,6 @@ CMD ["python", "-m", "techradar.parser.main"]
 
 FROM runtime AS worker
 COPY --from=worker-build /app /app
-ENV HF_HUB_OFFLINE=1
+ENV HF_HUB_OFFLINE=1 \
+    LITELLM_LOCAL_MODEL_COST_MAP=True
 CMD ["procrastinate", "--app=techradar.worker.app.app", "worker", "--queues=llm,io,night,jarvis", "--concurrency=1"]

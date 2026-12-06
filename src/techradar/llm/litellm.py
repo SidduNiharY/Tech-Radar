@@ -1,5 +1,6 @@
 """LiteLLM and direct Ollama implementations of Completer and Embedder."""
 
+import os
 from collections.abc import Sequence
 from typing import Any
 
@@ -7,6 +8,10 @@ import httpx
 
 from techradar.llm.client import Completer, Embedder
 from techradar.llm.roles import Role, RoleModel
+
+# Keep LiteLLM strictly offline: never fetch model_prices_and_context_window.json
+# from GitHub on import (triggers CRITICAL Falco outbound alert in worker containers).
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 try:
     import litellm

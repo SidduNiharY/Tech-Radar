@@ -242,6 +242,7 @@ services:
     environment:
       TR_SECRETS_DIR: /run/secrets
       TZ: Asia/Kolkata
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
       interval: 10s
@@ -278,6 +279,7 @@ services:
     environment:
       TR_SECRETS_DIR: /run/secrets
       TZ: Asia/Kolkata
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
       interval: 10s
@@ -445,6 +447,7 @@ services:
       - ./data/vault:/data/vault:ro
     environment:
       TR_SECRETS_DIR: /run/secrets
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
     secrets:
       - tr_ro_password
     # The image has no uv (see infra/docker/Dockerfile); run from the .venv.
