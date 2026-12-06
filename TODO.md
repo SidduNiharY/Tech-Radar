@@ -1,6 +1,6 @@
 # TechRadar Brain: TODO
 
-**Status date:** 2026-11-26 · **Branch:** `fix/b5-real-gates` (pushed; never merge to `main` without the owner) · **Rough progress:** about two thirds of the whole project.
+**Status date:** 2026-12-06 · **Branch:** `fix/b5-real-gates` (never merge to `main` without the owner) · **Rough progress:** backend phases 1–12 consolidated & hardened on Mac; TUF DB/gate runs and web frontend next.
 
 This file is the tracker. The task details are in the phase plans under `docs/superpowers/plans/`. The brief for Antigravity is [`implementations.md`](implementations.md). Server steps are in `TODO_TUF_AND_MAC.md`; gate sign-offs are in `docs/security/gates.md`.
 
@@ -26,35 +26,42 @@ Three levels, in this order. A phase is done only when all three are "yes" and i
 
 | Phase | Basic | Wired | On TUF | Next step, and whose |
 |---|---|---|---|---|
-| 1 Foundation | yes | yes | partly | Owner: nmap from the Mac, Telegram stage (heartbeat), `filelock` decision. Then sign gate 1. |
+| 1 Foundation | yes | yes (CI parity & offline LiteLLM hardened 2026-12-06) | partly | Owner: nmap from the Mac, Telegram stage (heartbeat), `filelock` decision. Then sign gate 1. |
 | 2 Ingest | yes | partly | partly | Internet stage: real feeds, real models, `guard-eval`, red-team. |
 | 2b RAG and Ask | yes | partly | partly | Internet stage: `rag-eval` in live mode. |
-| 2c Library | yes (11 of 11) | yes | db tests pass | Claude: `make simulate-2c`, `make gate-2c`, OCR timing on the TUF. Owner: pack URLs, bot database role. |
-| 3 Briefing and practice | yes | yes (Task 3 intake done 2026-11-26) | db tests pass | Claude: gate 3. Owner: changedetection image, exam hosts. |
-| 4 Web app | yes (tables, schemas) | API Tasks 1, 2, 2b | db tests pass | Claude: Task 5b API routes. Owner: approve the web stack, then scaffold, screens, containers, gate 4. |
-| 5 Planner | yes | yes | db tests pass | Owner: compose mounts (`data/status` for the worker, vault for `/skill`); backup script writes `backup.json`. Claude: gate 5. |
+| 2c Library | yes (11 of 11) | yes (offline bugs fixed 2026-12-06) | db tests pass | Claude: `make simulate-2c`, `make gate-2c`, OCR timing on the TUF. Owner: pack URLs, bot database role. |
+| 3 Briefing and practice | yes | yes (Task 3 intake done; `briefing_job` wired to planner 2026-12-06) | db tests pass | Claude: gate 3. Owner: changedetection image, exam hosts. |
+| 4 Web app | yes (tables, schemas) | API complete (17 routers, +20 GET routes, tickets, models admin, Jarvis) | db tests pass | Owner: approve the web stack, then scaffold, screens, containers, gate 4. |
+| 5 Planner | yes | yes (`plan_for_today` & `after_briefing` wired into `briefing_job`) | db tests pass | Owner: compose mounts (`data/status` for the worker, vault for `/skill`); backup script writes `backup.json`. Claude: gate 5. |
 | 6 Voice and English | yes | English practice, voice intake and analysis job (engines behind Protocols) | db tests pass | Owner: approve faster-whisper, Kokoro, wav2vec2, LanguageTool and voice-worker images. Claude: gate 6 after that. |
-| 7 World | yes | yes, except fetch and Task 8 | db tests pass | Claude (Opus): Task 8 fact-checker. Owner: Wikipedia and World Bank domains, SearXNG image, a separate night worker or not. |
-| 8 Exams | yes | yes (past papers, cutoffs, mock screenshots, answer-key matching) | db tests pass | Owner: exam hosts for answer-key fetching. Claude: move mock screenshots to the bot drop folder + worker job; gate 8. |
-| 9 Live voice and group | small parts | no | no | Claude: group mode (Opus). Owner: Pipecat, `sympy`. |
-| 10 Models and extras | yes | registry, fit, bench, release digest, trends | db tests pass | Claude (Opus): owner-confirmed model switch, the worker reload, admin routes. Owner: `fastmcp`, gpu-stats image, registry domains. |
-| 11 Feedback | yes | yes | db tests pass | Claude: edits (Task 3), liked examples. Owner: `fsrs` optimizer. |
-| 12 Jarvis | tables, read skills, greeting | read side only | db tests pass | Claude (Opus): router, permission levels, voice tickets, jarvis service. Owner: `onnxruntime-web`. |
+| 7 World | yes | yes (incl. Task 8 fact-checker with approval; except live fetch) | db tests pass | Owner: Wikipedia and World Bank domains, SearXNG image, a separate night worker or not. Claude: gate 7. |
+| 8 Exams | yes | yes (past papers, cutoffs, mock drop-folder + `mock_jobs`, answer-key matching) | db tests pass | Owner: exam hosts for answer-key fetching. Claude: gate 8. |
+| 9 Live voice and group | study groups, live analysis, briefs, Know yourself | yes (except `voice-live` runtime & handwritten notes) | pending TUF db run | Owner: Pipecat, `sympy`. Claude: `voice-live` runtime, handwritten notes, gate 9. |
+| 10 Models and extras | yes | registry, fit, bench, owner-confirmed switch/rollback, regression gates, `make pull-approved`, live router reload, release digest, trends | pending TUF db run | Owner: `fastmcp`, gpu-stats image, registry domains. Claude: gate 10. |
+| 11 Feedback | yes | yes (incl. regression gates in model switch) | db tests pass | Claude: edits (Task 3), liked examples. Owner: `fsrs` optimizer. |
+| 12 Jarvis | yes (tables, router, permissions, voice tickets, `jarvis` queue/routes, 24h memory, greeting) | backend wired (main API + worker `jarvis` queue) | pending TUF db run | Owner: `onnxruntime-web` (Mac wake word), Pipecat (`voice-live` GPU lease/barge-in). Claude: voice red-team & gate 12. |
 
 "Old code" means the modules from the first Antigravity run. They sit under other names and keep data in memory instead of the database, so nothing can call them. `implementations.md` section 6 says what replaces each one.
 
-Migrations today: `0001` to `0004b`. The plans need `0005` to `0014`.
+Migrations today: `0001` through `0015_mock_jobs` (16 migration files: `0001`–`0004`, `0004b`, `0005`–`0015_mock_jobs`, single linear Alembic head `0015_mock_jobs`).
 
-## 3. State of the tree (2026-11-26)
+## 3. State of the tree (2026-12-06)
 
 - Wave 1 (2026-11-24): Phases 2c, 3, 4 (API), 5, 7, 8 wired. Wave 2 (2026-11-26): Phases 6, 10, 11, 12 (read side) and the intake doors (Telegram links, PDFs, pasted text, voice notes; library-folder past papers, cutoffs, weightage; mock screenshots). Opus did security, Sonnet the wiring; rules in `docs/superpowers/plans/2026-11-22-phases3-12-wiring-order.md`.
-- On the TUF: `make lint test` 2494 passed, all 368 db tests pass, 8 import contracts kept, migrations `0001` to `0014` upgrade and downgrade.
+- Wave 3 & Stage 0 consolidation and hardening (2026-12-06, `fix/b5-real-gates`):
+  - Merged `integrate/wave3` (Phase 7 Task 8 fact-checker with owner approval, Phase 9 study groups / live session analysis / interview briefs / "Know yourself" night job, mock scorecards moved to drop folder + `0015_mock_jobs` worker job, +20 read-only GET API routes).
+  - Merged `wire/phase10-switch` (Phase 10 owner-confirmed model switch & rollback via typed tickets, regression gates for `worker`/`checker`/`night`, owner-run `make pull-approved`, live worker router reload via `LISTEN` with polling fallback).
+  - Merged Phase 12 Jarvis backend (`worktree-agent-a7c7089c79f8991b1`: owner-transcript-only router guarded by Import Linter Contract 9, Read / Write-with-ticket / Never permission levels + write rate limit, `jarvis` worker queue & owner-gated API routes, 24h owner-only conversation memory).
+  - Hardened `.github/workflows/ci.yml` to parity with `Makefile` and `SEC-33` (`uv run lint-imports`, pinned `semgrep==1.184.0`, SHA-256 verified `gitleaks`/`trivy`/`hadolint`/`osv-scanner`, 40-char GitHub Action SHAs, `tests/security/test_ci_workflow.py`) and enforced `LITELLM_LOCAL_MODEL_COST_MAP=True` across Python (`src/techradar/llm/litellm.py`), `infra/docker/Dockerfile`, and `compose.yaml` (zero remote cost-map fetches in no-internet containers).
+  - Fixed Phase 2c bugs (`finish_flagged` transitions flagged docs to `ready` while keeping `flagged=True`, once-per-file `FileCheckCache` + SHA-256 hard-link quarantine, expired held retention + `delete_action` kwarg fix, shared `SUMMARIZE_LOCK` + guarded `make_book_evals`) and wired `briefing_job` to `plan_for_today` and `after_briefing` gated on `is_briefing_due`.
+  - Clean local verification on Mac: **3,015 unit tests passing** (1 skipped, 511 db/egress deselected), **9/9 import contracts kept**, single linear Alembic head **`0015_mock_jobs`** (`0001` through `0015_mock_jobs`), `check_deps`/`check_mcp`/`check_skills` green, and all 17 `.claude/worktrees/agent-*` worktrees (plus stale `wt-b5`) pruned.
+- Previous TUF run (2026-11-26, pre-Stage 0): `make lint test` 2494 passed, all 368 db tests pass, migrations `0001` to `0014` upgraded and downgraded. Next TUF sync will verify all 511 db/egress tests and `0015_mock_jobs`.
 - Bugs fixed while wiring: 17 periodic jobs crashed on first run (procrastinate's `timestamp=`); the worker and bot could not open their job queue; the bot could not start in its image (jinja2, tldextract); the seeded manual source raised "no news fetched" for ever; voice and held-copy file races; several prompt-injection and fail-open paths found by the security review.
 - Owner decisions found while wiring:
   - the bot connects as the `app` role but compose gives it only `tr_ro_password` (`/quarantine`, `/packs`, practice and feedback buttons, voice intake need writes);
   - compose mounts: `data/status` read-only for the worker, the vault for `/skill`, `data/voice/out` read-only for the bot; create `data/telegram-in`, `data/voice/in`, `data/voice/out` as 1000:1000 on the TUF;
   - the API image needs python-telegram-bot (`messaging/outbox.py`).
-- Known gap: mock scorecards from Telegram need `data/raw` and `data/parse-jobs` in the bot, which the compose policy forbids; move them to the `telegram-in` drop folder and a worker job.
+- Resolved gap (2026-12-06): mock scorecards from Telegram now go through the `telegram-in` drop folder and recorded `mock_jobs` worker job (`0015_mock_jobs`), removing any need for `data/raw` or `data/parse-jobs` in the bot container.
 
 ## 4. Phase 2c: what is done, what is left
 
@@ -77,12 +84,12 @@ Left for Claude, in order:
 - [ ] Finish and review Task 9 (starter packs) and the quarantine mounts; commit; push.
 - [ ] On the TUF: pull, `make test-db`, `make security` (first shellcheck of `phase2c.sh`), `make simulate-2c`, `make gate-2c`.
 - [ ] Time on the TUF: OCR of 20 frames in one media job, and 25 dense PDF pages. Both must stay under 120 s.
-- [ ] Decide and fix: a flagged document stays `processing` for ever (the summaries job skips it).
+- [x] Decide and fix: a flagged document stays `processing` for ever (`finish_flagged` transitions to `ready` while keeping `flagged=True`, skipping notes/evals/cards/MCQs).
 - [ ] Held news and Telegram items cannot be released yet (the bot has no gate); only library documents can.
-- [ ] A quarantined video is copied whole once per segment, and every segment job repeats the probe and the antivirus scan. Make it once per file.
-- [ ] Retention: when a held library item expires, its original and its row stay.
-- [ ] `init: true` for the parser service (it reaps children in code today).
-- [ ] The summaries job ends without a retry when the model call raises; two books can overlap if the `llm` queue ever runs more than one job.
+- [x] A quarantined video is copied whole once per segment, and every segment job repeats the probe and the antivirus scan (`FileCheckCache` + SHA-256 verified hard-link in `quarantine_file`).
+- [x] Retention: when a held library item expires, its held copy and row are cleaned up (`cleanup_retention` + `purge_deleted_held_docs`, plus `delete_action` kwarg fix, while `SEC-43` never touches non-held library originals).
+- [x] `init: true` for the parser service (verified by `test_parser_runs_under_an_init_process`).
+- [x] The summaries job ends without a retry when the model call raises; two books can overlap if the `llm` queue ever runs more than one job (fixed: transient retries in `summarize_doc`, shared `SUMMARIZE_LOCK`, guarded `make_book_evals`).
 - [ ] Remove the old 2c modules once nothing imports them: `library/summarizer.py`, and check `library/models.py` and `library/media.py`.
 - [ ] Bring the plan text in line with the code (note folders are `<slug>-<doc_id>`; `ask_night` takes no chat id).
 - [ ] Update `HANDOFF.md`, `TODO_TUF_AND_MAC.md` and `docs/security/gates.md` when gate 2c has run.
