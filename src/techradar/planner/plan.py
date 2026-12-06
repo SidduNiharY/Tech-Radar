@@ -120,9 +120,9 @@ async def plan_for_today(
 ) -> list[str]:
     """Read today's facts from Postgres, compose the plan lines and store them in `plans`.
 
-    WIRING(claude): the briefing job calls this before `run_briefing` and passes the result as
-    `plan_lines`. Revisions that fell due while the server was off are still due, so a 30-hour
-    gap shows them in the next plan (no duplicates: one row per date).
+    Called by `briefing_job` before `run_briefing`, passing the result as `plan_lines`.
+    Revisions that fell due while the server was off are still due, so a 30-hour gap shows
+    them in the next plan (no duplicates: one row per date).
     """
     today = local_date(now)
     week_start = today - timedelta(days=today.weekday())

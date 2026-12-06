@@ -296,6 +296,22 @@ async def load_candidates(
     return cands
 
 
+async def is_briefing_due(
+    session: AsyncSession,
+    *,
+    now: datetime,
+    at_time: time = time(6, 30),
+    grace_s: int = 21600,
+) -> bool:
+    """True when today's briefing has not been sent and `now` is inside its grace window."""
+    last_sent = (
+        await session.execute(
+            select(BriefingModel.date).order_by(BriefingModel.date.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    return briefing_due(now, last_sent, at_time, grace_s)
+
+
 async def run_briefing(
     session: AsyncSession,
     *,
@@ -308,13 +324,7 @@ async def run_briefing(
     plan_lines: list[str] | None = None,
 ) -> BriefingResult:
     """Body of briefing_job. `now` is local time. Checks due, composes, enqueues, records."""
-    last_sent = (
-        await session.execute(
-            select(BriefingModel.date).order_by(BriefingModel.date.desc()).limit(1)
-        )
-    ).scalar_one_or_none()
-
-    if not briefing_due(now, last_sent, at_time, grace_s):
+    if not await is_briefing_due(session, now=now, at_time=at_time, grace_s=grace_s):
         return BriefingResult(skipped_reason="not_due")
 
     if candidates is None:

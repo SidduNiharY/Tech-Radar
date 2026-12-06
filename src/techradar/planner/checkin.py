@@ -71,8 +71,8 @@ CHECKIN_PURPOSE = "checkin"
 async def after_briefing(session: AsyncSession, owner_chat_id: int, now: datetime) -> bool:
     """Send the one-tap check-in right after the briefing; once per India day.
 
-    WIRING(claude): the briefing job (Phase 3) calls this after `run_briefing` sent a briefing.
-    It is safe to call again (a catch-up run, a retry): the day is the dedupe key.
+    Called by `briefing_job` right after `run_briefing` sends a briefing. It is safe to call
+    again (a catch-up run, a retry): the day is the dedupe key.
     """
     ref = int(local_date(now).strftime("%Y%m%d"))
     already = await session.execute(

@@ -45,16 +45,85 @@ def test_briefing_job_declaration():
     assert app.tasks["briefing_job"] is job
 
 
-async def test_briefing_job_runs_and_commits(monkeypatch: pytest.MonkeyPatch):
+async def test_briefing_job_runs_plan_briefing_checkin_in_order_and_commits(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from techradar.briefing.compose import BriefingResult
+
     session = _patch(monkeypatch)
-    run = AsyncMock()
-    monkeypatch.setattr(tasks, "run_briefing", run)
+    order: list[str] = []
+
+    async def fake_due(*_a, **_kw) -> bool:
+        order.append("due")
+        return True
+
+    async def fake_plan(s, now):
+        assert s is session
+        order.append("plan")
+        return ["📰 Radar (10–15 min)", "🎓 GATE: os (45 min)"]
+
+    async def fake_run(s, **kw):
+        assert s is session
+        order.append("briefing")
+        assert kw["owner_chat_id"] == 42 and kw["at_time"] == time(6, 30)
+        assert kw["grace_s"] == 21600
+        assert kw["now"].utcoffset().total_seconds() == 19800  # local time, not UTC
+        assert kw["plan_lines"] == ["📰 Radar (10–15 min)", "🎓 GATE: os (45 min)"]
+        return BriefingResult(briefing_id=7, messages_sent=1, items_count=2)
+
+    async def fake_checkin(s, owner_chat_id, now):
+        assert s is session and owner_chat_id == 42
+        assert now.utcoffset().total_seconds() == 19800
+        order.append("checkin")
+        return True
+
+    monkeypatch.setattr(tasks, "is_briefing_due", fake_due)
+    monkeypatch.setattr(tasks, "plan_for_today", fake_plan)
+    monkeypatch.setattr(tasks, "run_briefing", fake_run)
+    monkeypatch.setattr(tasks, "after_briefing", fake_checkin)
+
     await tasks.briefing_job()
-    run.assert_awaited_once()
-    kwargs = run.await_args.kwargs
-    assert kwargs["owner_chat_id"] == 42 and kwargs["at_time"] == time(6, 30)
-    assert kwargs["grace_s"] == 21600
-    assert kwargs["now"].utcoffset().total_seconds() == 19800  # local time, not UTC
+    assert order == ["due", "plan", "briefing", "checkin"]
+    session.commit.assert_awaited_once()
+
+
+async def test_briefing_job_skips_plan_and_checkin_when_not_due(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    session = _patch(monkeypatch)
+    due = AsyncMock(return_value=False)
+    plan = AsyncMock()
+    run = AsyncMock()
+    checkin = AsyncMock()
+    monkeypatch.setattr(tasks, "is_briefing_due", due)
+    monkeypatch.setattr(tasks, "plan_for_today", plan)
+    monkeypatch.setattr(tasks, "run_briefing", run)
+    monkeypatch.setattr(tasks, "after_briefing", checkin)
+
+    await tasks.briefing_job()
+    due.assert_awaited_once()
+    plan.assert_not_awaited()
+    run.assert_not_awaited()
+    checkin.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+async def test_briefing_job_skips_checkin_when_run_briefing_skips(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from techradar.briefing.compose import BriefingResult
+
+    session = _patch(monkeypatch)
+    monkeypatch.setattr(tasks, "is_briefing_due", AsyncMock(return_value=True))
+    monkeypatch.setattr(tasks, "plan_for_today", AsyncMock(return_value=["line 1"]))
+    monkeypatch.setattr(
+        tasks, "run_briefing", AsyncMock(return_value=BriefingResult(skipped_reason="not_due"))
+    )
+    checkin = AsyncMock()
+    monkeypatch.setattr(tasks, "after_briefing", checkin)
+
+    await tasks.briefing_job()
+    checkin.assert_not_awaited()
     session.commit.assert_awaited_once()
 
 

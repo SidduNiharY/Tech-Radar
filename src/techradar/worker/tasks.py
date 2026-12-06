@@ -18,7 +18,7 @@ from sqlalchemy import select
 from techradar.alerts.watcher import ChangeEvent, run_exam_poll
 from techradar.bot.intake import MAX_LINK_CHARS, NOT_AVAILABLE_REPLY
 from techradar.briefing.capsule import month_start, run_capsule
-from techradar.briefing.compose import run_briefing
+from techradar.briefing.compose import is_briefing_due, run_briefing
 from techradar.briefing.takes import save_take
 from techradar.db.engine import make_session_factory
 from techradar.db.models import Answer as AnswerModel
@@ -70,6 +70,8 @@ from techradar.ops.status import check_disk_live, check_ollama_live
 from techradar.pipeline.process import PipelineDeps, collect_results, process_new_items
 from techradar.pipeline.retention import cleanup_retention
 from techradar.pipeline.writer import slugify
+from techradar.planner.checkin import after_briefing
+from techradar.planner.plan import plan_for_today
 from techradar.planner.progress import run_weekly_review
 from techradar.planner.sessions import close_stale_sessions, local_date
 from techradar.practice.chapter_cards import run_make_chapter_cards
@@ -799,15 +801,25 @@ def _read_domains(path: Path) -> frozenset[str]:
 async def briefing_job(timestamp: int | None = None) -> None:
     """Send today's briefing once, only inside its grace window (D17)."""
     settings = _get_settings()
+    now = _local_now()
+    at_time = day_time.fromisoformat(settings.briefing_time)
     async with make_session_factory("app", settings)() as session:
-        await run_briefing(
+        if not await is_briefing_due(
+            session, now=now, at_time=at_time, grace_s=settings.misfire_grace_s
+        ):
+            return
+        plan_lines = await plan_for_today(session, now)
+        result = await run_briefing(
             session,
-            now=_local_now(),
+            now=now,
             owner_chat_id=settings.telegram_owner_chat_id,
             official_domains=_read_domains(Path("infra/sources/official_domains.txt")),
-            at_time=day_time.fromisoformat(settings.briefing_time),
+            at_time=at_time,
             grace_s=settings.misfire_grace_s,
+            plan_lines=plan_lines,
         )
+        if result.briefing_id is not None:
+            await after_briefing(session, settings.telegram_owner_chat_id, now)
         await session.commit()
 
 
