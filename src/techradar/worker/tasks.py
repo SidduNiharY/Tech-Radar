@@ -38,6 +38,7 @@ from techradar.exams.mock_intake import MOCK_FILE_REPLIES, collect_mock_results,
 from techradar.exams.pyq_intake import PYQ_RECORDS_DIR, collect_pyq_results, queue_gate_papers
 from techradar.exams.sources import enqueue_sources_digest, run_suggest_topic_sources
 from techradar.exams.syllabus import sync_syllabus
+from techradar.feedback.edits import record_vault_edits
 from techradar.feedback.jobs import run_nightly_patterns
 from techradar.feedback.pairs import run_pair
 from techradar.feedback.report import run_weekly_report
@@ -1776,6 +1777,26 @@ async def weekly_report_job(timestamp: int | None = None) -> None:
         )
         await session.commit()
     logger.info("weekly report: %s", result.model_dump())
+
+
+@app.periodic(cron="20 * * * *")  # hourly at :20
+@app.task(queue="io", queueing_lock="vault_edits_queued", name="vault_edits_job")
+@alert_on_failure("vault_edits_job")
+async def vault_edits_job(timestamp: int | None = None) -> None:
+    """Hourly: scan generated vault notes safely and record owner edits (Phase 11 Task 3)."""
+    settings = _get_settings()
+    snapshot_dir = settings.data_dir / "generated-snapshots"
+    session_factory = make_session_factory("app", settings)
+    async with session_factory() as session:
+        recorded = await record_vault_edits(
+            session,
+            settings.vault_dir,
+            snapshot_dir,
+            datetime.now(UTC),
+            skip=settings.index_skip,
+        )
+        await session.commit()
+    logger.info("vault edits recorded: %d", recorded)
 
 
 @app.periodic(cron="45 18 * * *")  # 18:45 UTC = 00:15 IST
