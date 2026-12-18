@@ -10,11 +10,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = ROOT / "infra" / "docker" / "Dockerfile"
+WEB_DOCKERFILE = ROOT / "apps" / "web" / "Dockerfile"
 SERVICES = ["migrate", "bot", "fetcher", "parser", "worker", "api"]
 
 
-def stages() -> dict[str, str]:
-    text = DOCKERFILE.read_text(encoding="utf-8")
+def stages(dockerfile: Path = DOCKERFILE) -> dict[str, str]:
+    text = dockerfile.read_text(encoding="utf-8")
     parts = re.split(r"^FROM\s+", text, flags=re.MULTILINE)[1:]
     out = {}
     for part in parts:
@@ -153,3 +154,68 @@ def test_python_never_writes_bytecode_in_read_only_containers():
     # Python tried to write stdlib .pyc files into the read-only image; the
     # writes fail but Falco flags every attempt (seen on the TUF 2026-11-13).
     assert "PYTHONDONTWRITEBYTECODE=1" in stages()["runtime"]
+
+
+def test_web_dockerfile_is_hardened_standalone_non_root():
+    assert WEB_DOCKERFILE.is_file(), "apps/web/Dockerfile must exist"
+    web_stages = stages(WEB_DOCKERFILE)
+    assert {"base", "deps", "builder", "runner"} <= set(web_stages)
+
+    base = web_stages["base"]
+    assert (
+        "node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070"
+        in base
+    )
+
+    deps = web_stages["deps"]
+    assert "npm ci --ignore-scripts" in deps
+    assert "NEXT_TELEMETRY_DISABLED=1" in deps
+
+    builder = web_stages["builder"]
+    assert "npm run build" in builder
+
+    runner = web_stages["runner"]
+    for pin in (
+        "bsdutils=1:2.38.1-5+deb12u4",
+        "libblkid1=2.38.1-5+deb12u4",
+        "libc-bin=2.36-9+deb12u15",
+        "libc6=2.36-9+deb12u15",
+        "libmount1=2.38.1-5+deb12u4",
+        "libpam-modules=1.5.2-6+deb12u3",
+        "libpam-modules-bin=1.5.2-6+deb12u3",
+        "libpam-runtime=1.5.2-6+deb12u3",
+        "libpam0g=1.5.2-6+deb12u3",
+        "libsmartcols1=2.38.1-5+deb12u4",
+        "libuuid1=2.38.1-5+deb12u4",
+        "libzstd1=1.5.4+dfsg2-5+deb12u1",
+        "login=1:4.13.1+dfsg1-0+deb12u1",
+        "mount=2.38.1-5+deb12u4",
+        "passwd=1:4.13.1+dfsg1-0+deb12u1",
+        "util-linux=2.38.1-5+deb12u4",
+        "util-linux-extra=2.38.1-5+deb12u4",
+        "zlib1g=1:1.2.13.dfsg-1+deb12u1",
+    ):
+        assert pin in runner, pin
+
+    for removed in (
+        "/var/lib/apt/lists/*",
+        "/usr/local/lib/node_modules/npm",
+        "/usr/local/lib/node_modules/corepack",
+        "/opt/yarn-v1.22.22",
+        "/usr/local/bin/npm",
+        "/usr/local/bin/npx",
+        "/usr/local/bin/corepack",
+        "/usr/local/bin/yarn",
+        "/usr/local/bin/yarnpkg",
+    ):
+        assert removed in runner, removed
+
+    assert "mkdir -p /app/.next/cache" in runner
+    assert "COPY --from=builder --chown=1000:1000 /app/.next/standalone ./" in runner
+    assert "COPY --from=builder --chown=1000:1000 /app/.next/static ./.next/static" in runner
+    assert "COPY --from=builder --chown=1000:1000 /app/public ./public" in runner
+    assert "NODE_ENV=production" in runner
+    assert "NEXT_TELEMETRY_DISABLED=1" in runner
+    assert "USER 1000:1000" in runner
+    assert "HEALTHCHECK" in runner and 'CMD ["node", "-e",' in runner
+    assert 'CMD ["node", "server.js"]' in runner
