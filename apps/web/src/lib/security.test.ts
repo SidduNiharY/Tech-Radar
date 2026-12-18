@@ -1,163 +1,212 @@
-import { describe, it } from "node:test";
-import assert from "node:assert";
+import { describe, expect, it } from "vitest";
 import {
   buildCsp,
   csrfOk,
+  generateNonce,
   isAllowedHost,
+  isDevIdentityBypassEnabled,
   isOwner,
   isSafeLink,
+  resolveAllowedHosts,
+  resolveOwnerLogin,
+  resolvePublicOrigin,
   securityHeaders,
 } from "./security";
 
 describe("buildCsp", () => {
-  it("injects nonce and exact spec directives", () => {
+  it("injects nonce and exact Phase 4 spec directives", () => {
     const csp = buildCsp("test-nonce-abc-123");
-
-    // Nonce insertion
-    assert.ok(csp.includes("'nonce-test-nonce-abc-123'"));
-
-    // Key directives from SEC-28
-    assert.ok(csp.includes("default-src 'self'"));
-    assert.ok(csp.includes("script-src 'self' 'nonce-test-nonce-abc-123' 'strict-dynamic'"));
-    assert.ok(csp.includes("style-src 'self' 'unsafe-inline'"));
-    assert.ok(csp.includes("img-src 'self' data: blob:"));
-    assert.ok(csp.includes("font-src 'self'"));
-    assert.ok(csp.includes("connect-src 'self'"));
-    assert.ok(csp.includes("media-src 'self' blob:"));
-    assert.ok(csp.includes("worker-src 'self' blob:"));
-    assert.ok(csp.includes("frame-ancestors 'none'"));
-    assert.ok(csp.includes("base-uri 'self'"));
-    assert.ok(csp.includes("form-action 'self'"));
-    assert.ok(csp.includes("object-src 'none'"));
-
-    // Exact string match check
     const expected =
       "default-src 'self'; script-src 'self' 'nonce-test-nonce-abc-123' 'strict-dynamic'; " +
       "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; " +
       "connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; " +
       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
-    assert.strictEqual(csp, expected);
+    expect(csp).toBe(expected);
+  });
+
+  it("generates unique cryptographic nonces", () => {
+    const a = generateNonce();
+    const b = generateNonce();
+    expect(a.length).toBeGreaterThanOrEqual(20);
+    expect(a).not.toBe(b);
   });
 });
 
 describe("securityHeaders", () => {
-  it("includes all required security headers", () => {
+  it("includes exact required security headers", () => {
     const headers = securityHeaders("sample-nonce");
-
-    assert.strictEqual(
-      headers["Content-Security-Policy"],
-      buildCsp("sample-nonce")
-    );
-    assert.strictEqual(headers["Referrer-Policy"], "no-referrer");
-    assert.strictEqual(headers["X-Content-Type-Options"], "nosniff");
-    assert.strictEqual(
-      headers["Permissions-Policy"],
+    expect(headers["Content-Security-Policy"]).toBe(buildCsp("sample-nonce"));
+    expect(headers["Referrer-Policy"]).toBe("no-referrer");
+    expect(headers["X-Content-Type-Options"]).toBe("nosniff");
+    expect(headers["Permissions-Policy"]).toBe(
       "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
     );
-    assert.strictEqual(headers["Cross-Origin-Opener-Policy"], "same-origin");
-    assert.strictEqual(headers["Strict-Transport-Security"], "max-age=31536000");
+    expect(headers["Cross-Origin-Opener-Policy"]).toBe("same-origin");
+    expect(headers["Strict-Transport-Security"]).toBe("max-age=31536000");
   });
 });
 
-describe("isOwner", () => {
+describe("isOwner (SEC-27 / SEC-41)", () => {
   it("matches owner case-insensitively and trimmed with Headers instance", () => {
     const headers = new Headers({
       "tailscale-user-login": "Me@Example.com ",
     });
-    assert.strictEqual(isOwner(headers, "me@example.com"), true);
+    expect(isOwner(headers, "me@example.com")).toBe(true);
   });
 
   it("matches owner case-insensitively and trimmed with Record", () => {
     const headers = {
-      "Tailscale-User-Login": "  OWNER@LOCAL  ",
+      "Tailscale-User-Login": "  OWNER@EXAMPLE.COM  ",
     };
-    assert.strictEqual(isOwner(headers, "owner@local"), true);
+    expect(isOwner(headers, "owner@example.com")).toBe(true);
   });
 
-  it("rejects mismatched identity", () => {
-    const headers = new Headers({
-      "tailscale-user-login": "attacker@evil.com",
-    });
-    assert.strictEqual(isOwner(headers, "owner@local"), false);
+  it("rejects mismatched, missing, or empty identity", () => {
+    expect(
+      isOwner(new Headers({ "tailscale-user-login": "attacker@evil.com" }), "owner@example.com")
+    ).toBe(false);
+    expect(isOwner(new Headers(), "owner@example.com")).toBe(false);
+    expect(isOwner(null, "owner@example.com")).toBe(false);
+    expect(isOwner(undefined, "owner@example.com")).toBe(false);
+    expect(isOwner(new Headers({ "tailscale-user-login": "owner@example.com" }), "")).toBe(false);
+    expect(isOwner(new Headers({ "tailscale-user-login": "   " }), "owner@example.com")).toBe(false);
   });
 
-  it("rejects missing header", () => {
-    const headers = new Headers();
-    assert.strictEqual(isOwner(headers, "owner@local"), false);
-  });
-
-  it("rejects null or empty inputs", () => {
-    assert.strictEqual(isOwner(null, "owner@local"), false);
-    assert.strictEqual(isOwner(undefined, "owner@local"), false);
-    assert.strictEqual(isOwner(new Headers(), ""), false);
-    assert.strictEqual(
-      isOwner(new Headers({ "tailscale-user-login": "   " }), "owner@local"),
-      false
+  it("fails closed when TR_OWNER_LOGIN is unset", () => {
+    expect(resolveOwnerLogin({})).toBe("");
+    expect(resolveOwnerLogin({ TR_OWNER_LOGIN: "me@tailnet.example" })).toBe(
+      "me@tailnet.example"
     );
+    expect(resolveOwnerLogin({ OWNER_LOGIN: "fallback@tailnet.example" })).toBe(
+      "fallback@tailnet.example"
+    );
+  });
+
+  it("enables dev bypass ONLY when NODE_ENV=development and TR_DEV_BYPASS_IDENTITY=1", () => {
+    expect(
+      isDevIdentityBypassEnabled({
+        NODE_ENV: "development",
+        TR_DEV_BYPASS_IDENTITY: "1",
+      })
+    ).toBe(true);
+    expect(
+      isDevIdentityBypassEnabled({
+        NODE_ENV: "production",
+        TR_DEV_BYPASS_IDENTITY: "1",
+      })
+    ).toBe(false);
+    expect(
+      isDevIdentityBypassEnabled({
+        NODE_ENV: "test",
+        TR_DEV_BYPASS_IDENTITY: "1",
+      })
+    ).toBe(false);
+    expect(
+      isDevIdentityBypassEnabled({
+        NODE_ENV: "development",
+        TR_DEV_BYPASS_IDENTITY: "0",
+      })
+    ).toBe(false);
   });
 });
 
-describe("isAllowedHost", () => {
+describe("isAllowedHost (SEC-51)", () => {
   const allowed = ["brain.tailnet.ts.net", "127.0.0.1:3000", "localhost:3000"];
 
   it("accepts allowed hosts case-insensitively", () => {
-    assert.strictEqual(isAllowedHost("brain.tailnet.ts.net", allowed), true);
-    assert.strictEqual(isAllowedHost("BRAIN.TAILNET.TS.NET", allowed), true);
-    assert.strictEqual(isAllowedHost("127.0.0.1:3000", allowed), true);
+    expect(isAllowedHost("brain.tailnet.ts.net", allowed)).toBe(true);
+    expect(isAllowedHost("BRAIN.TAILNET.TS.NET", allowed)).toBe(true);
+    expect(isAllowedHost("127.0.0.1:3000", allowed)).toBe(true);
+    expect(isAllowedHost("localhost:3000", allowed)).toBe(true);
   });
 
   it("rejects disallowed or missing hosts", () => {
-    assert.strictEqual(isAllowedHost("evil.example", allowed), false);
-    assert.strictEqual(isAllowedHost(null, allowed), false);
-    assert.strictEqual(isAllowedHost("", allowed), false);
+    expect(isAllowedHost("evil.example", allowed)).toBe(false);
+    expect(isAllowedHost("evil.example:3000", allowed)).toBe(false);
+    expect(isAllowedHost(null, allowed)).toBe(false);
+    expect(isAllowedHost("", allowed)).toBe(false);
+  });
+
+  it("resolves TR_ALLOWED_HOSTS with local defaults", () => {
+    const hosts = resolveAllowedHosts({
+      TR_ALLOWED_HOSTS: "brain.tailnet.ts.net, radar.ts.net",
+    });
+    expect(hosts).toContain("brain.tailnet.ts.net");
+    expect(hosts).toContain("radar.ts.net");
+    expect(hosts).toContain("localhost:3000");
+    expect(hosts).toContain("127.0.0.1:3000");
   });
 });
 
-describe("csrfOk", () => {
+describe("csrfOk (SEC-54)", () => {
   const publicOrigin = "https://brain.tailnet.ts.net";
 
-  it("permits safe HTTP methods without origin check", () => {
-    assert.strictEqual(csrfOk("GET", new Headers(), publicOrigin), true);
-    assert.strictEqual(csrfOk("HEAD", new Headers(), publicOrigin), true);
-    assert.strictEqual(csrfOk("OPTIONS", new Headers(), publicOrigin), true);
+  it("permits GET and HEAD without origin check", () => {
+    expect(csrfOk("GET", new Headers(), publicOrigin)).toBe(true);
+    expect(csrfOk("HEAD", new Headers(), publicOrigin)).toBe(true);
   });
 
-  it("permits mutating requests with valid origin and x-tr-request: 1", () => {
+  it("permits mutating requests with exact Origin and x-tr-request: 1", () => {
     const headers = new Headers({
       "x-tr-request": "1",
       origin: "https://brain.tailnet.ts.net",
     });
-    assert.strictEqual(csrfOk("POST", headers, publicOrigin), true);
+    expect(csrfOk("POST", headers, publicOrigin)).toBe(true);
+    expect(csrfOk("PUT", headers, publicOrigin)).toBe(true);
+    expect(csrfOk("PATCH", headers, publicOrigin)).toBe(true);
+    expect(csrfOk("DELETE", headers, publicOrigin)).toBe(true);
   });
 
-  it("permits mutating requests with valid referer and x-tr-request: 1", () => {
+  it("rejects mutating requests missing Origin even if Referer is present", () => {
     const headers = new Headers({
       "x-tr-request": "1",
       referer: "https://brain.tailnet.ts.net/ask",
     });
-    assert.strictEqual(csrfOk("POST", headers, publicOrigin), true);
+    expect(csrfOk("POST", headers, publicOrigin)).toBe(false);
   });
 
-  it("rejects mutating requests missing x-tr-request", () => {
-    const headers = new Headers({
-      origin: "https://brain.tailnet.ts.net",
-    });
-    assert.strictEqual(csrfOk("POST", headers, publicOrigin), false);
+  it("rejects non-GET/HEAD requests missing x-tr-request or from untrusted origin", () => {
+    expect(
+      csrfOk("POST", new Headers({ origin: publicOrigin }), publicOrigin)
+    ).toBe(false);
+    expect(
+      csrfOk(
+        "POST",
+        new Headers({ "x-tr-request": "1", origin: "https://evil.example" }),
+        publicOrigin
+      )
+    ).toBe(false);
+    expect(
+      csrfOk(
+        "OPTIONS",
+        new Headers({ origin: "https://evil.example" }),
+        publicOrigin
+      )
+    ).toBe(false);
+    expect(
+      csrfOk(
+        "POST",
+        new Headers({ "x-tr-request": "1", origin: publicOrigin }),
+        ""
+      )
+    ).toBe(false);
   });
 
-  it("rejects mutating requests from untrusted origin", () => {
-    const headers = new Headers({
-      "x-tr-request": "1",
-      origin: "https://evil.example",
-    });
-    assert.strictEqual(csrfOk("POST", headers, publicOrigin), false);
+  it("fails closed for resolvePublicOrigin in production when unset", () => {
+    expect(resolvePublicOrigin({ NODE_ENV: "production" })).toBe("");
+    expect(
+      resolvePublicOrigin({
+        NODE_ENV: "production",
+        TR_PUBLIC_ORIGIN: "https://brain.tailnet.ts.net/",
+      })
+    ).toBe("https://brain.tailnet.ts.net");
   });
 });
 
 describe("isSafeLink (SEC-28)", () => {
   it("allows same-site paths and in-page anchors", () => {
     for (const url of ["/notes/a", "/", "#cite-1"]) {
-      assert.strictEqual(isSafeLink(url, []), true, url);
+      expect(isSafeLink(url, [])).toBe(true);
     }
   });
 
@@ -172,12 +221,16 @@ describe("isSafeLink (SEC-28)", () => {
       " //evil.example",
       "",
     ]) {
-      assert.strictEqual(isSafeLink(url, []), false, JSON.stringify(url));
+      expect(isSafeLink(url, [])).toBe(false);
     }
   });
 
   it("allows only listed prefixes for outside links", () => {
-    assert.strictEqual(isSafeLink("https://docs.example/a", ["https://docs.example/"]), true);
-    assert.strictEqual(isSafeLink("https://docs.example.evil/a", ["https://docs.example/"]), false);
+    expect(
+      isSafeLink("https://docs.example/a", ["https://docs.example/"])
+    ).toBe(true);
+    expect(
+      isSafeLink("https://docs.example.evil/a", ["https://docs.example/"])
+    ).toBe(false);
   });
 });

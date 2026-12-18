@@ -1,816 +1,489 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Streamdown } from "../../components/ask/streamdown";
-import { CitationDrawer, CitationInfo } from "../../components/ask/citation-drawer";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
-  CitationItem,
-  simulateTypewriterStream,
-  StreamState,
-} from "../../lib/stream";
+  AlertTriangle,
+  BookmarkCheck,
+  BookmarkPlus,
+  Check,
+  Copy,
+  Send,
+  ShieldCheck,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
+import { apiFetch, BffClientError, getTabSessionId } from "@/lib/api/client";
+import type { SaveAnswerResponse } from "@/lib/api/types";
+import {
+  parseAskStream,
+  type CitationItem,
+  type StreamState,
+} from "@/lib/stream";
+import { Streamdown } from "@/components/ask/streamdown";
+import {
+  CitationDrawer,
+  type CitationInfo,
+} from "@/components/ask/citation-drawer";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  PageHeader,
+} from "@/components/ui/state-panels";
 
-// Quick chip suggestions
-const QUICK_CHIPS = [
-  { label: "RBI Repo Rate changes", query: "What are the latest RBI Repo Rate decisions and policy implications?" },
-  { label: "GATE OS Paging", query: "Explain Virtual Memory Paging and Effective Memory Access Time in Operating Systems." },
-  { label: "BGE Reranker v2", query: "How does BGE Reranker v2 cross-encoder scoring improve dense retrieval?" },
-  { label: "Taylor Rule & Inflation", query: "Formulate the Taylor Rule equation and explain policy rate determination." },
-];
+interface Exchange {
+  id: string;
+  question: string;
+  verifiedOnly: boolean;
+  state: StreamState;
+  saved?: boolean;
+  feedback?: "up" | "down";
+}
 
-// Rich knowledge vault answers for offline demo and immediate testing
-const DEMO_RESPONSES: Record<
-  string,
-  {
-    text: string;
-    citations: CitationItem[];
-    meta: StreamState["meta"];
-  }
-> = {
-  rbi: {
-    text: `### RBI Monetary Policy Committee (MPC) Assessment
+function AskContent(): React.JSX.Element {
+  const searchParams = useSearchParams();
+  const initialQuery = searchParams.get("q") ?? "";
 
-The Reserve Bank of India Monetary Policy Committee maintained the policy **repo rate at 6.50%** [C1], reinforcing its monetary stance of *"withdrawal of accommodation"* to ensure headline inflation durable converges to the target.
+  const [question, setQuestion] = useState(initialQuery);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [drawerCitation, setDrawerCitation] = useState<{
+    current: CitationInfo;
+    all: CitationInfo[];
+  } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
-#### Core Inflation & Rate Transmission
-Headline CPI inflation dynamics remain dominated by agricultural commodity supply shocks [C2], whereas core inflation (non-food, non-energy) has softened. The policy rate is modeled through the generalized **Taylor Rule**:
-
-$$i_t = r^* + \\pi_t + 0.5(\\pi_t - \\pi^*) + 0.5(y_t - \\bar{y}_t)$$
-
-Where:
-- $i_t$ is the nominal policy repo rate ($6.50\\%$)
-- $r^*$ is the natural equilibrium real rate (estimated at $1.25\\% - 1.50\\%$)
-- $\\pi_t - \\pi^*$ represents deviation from the $4.0\\%$ target
-- $y_t - \\bar{y}_t$ denotes the domestic output gap
-
-#### Policy Rate Transmission Flow
-\`\`\`mermaid
-graph TD
-  Repo[Policy Repo Rate: 6.50%] --> CallRate[Weighted Average Call Rate]
-  CallRate --> MCLR[Bank Lending Rates: EBLR / MCLR]
-  MCLR --> Borrowing[Domestic Credit & Investment]
-  Borrowing --> PriceStability[Headline CPI Target: 4.0% +/- 2%]
-\`\`\`
-
-All domestic systemic liquidity operations continue via daily Standing Deposit Facility (SDF) at $6.25\\%$ and Marginal Standing Facility (MSF) at $6.75\\%$ [C1].`,
-    citations: [
-      {
-        id: "C1",
-        number: 1,
-        source_title: "RBI Monetary Policy Statement - Resolution of the MPC",
-        doc_path: "vault/economy/rbi_mpc_statement.md",
-        heading: "Monetary Policy Decisions › Policy Rates",
-        page_number: 14,
-        timestamp_s: 840,
-        verified: true,
-        score: 0.94,
-        doc_kind: "official_report",
-        excerpt:
-          "The Monetary Policy Committee (MPC) at its meeting today decided to keep the policy repo rate under the liquidity adjustment facility (LAF) unchanged at 6.50 per cent. Consequently, the standing deposit facility (SDF) rate remains at 6.25 per cent and the marginal standing facility (MSF) rate and the Bank Rate at 6.75 per cent.",
-      },
-      {
-        id: "C2",
-        number: 2,
-        source_title: "Macroeconomic & Inflation Dynamics - RBI Bulletin",
-        doc_path: "vault/economy/inflation_dynamics.md",
-        heading: "Price Situation › CPI Outlook",
-        page_number: 32,
-        verified: true,
-        score: 0.89,
-        doc_kind: "research_note",
-        excerpt:
-          "While core inflation has decelerated to around 3.5 per cent, recurring supply disruptions in perishable food components maintain upward pressure on headline inflation, necessitating sustained vigilance to preserve anchored inflation expectations.",
-      },
-    ],
-    meta: {
-      answerId: 101,
-      status: "answered",
-      usedUnverified: false,
-      latencyMs: 385,
-      model: "Qwen-2.5-14B-Instruct",
-    },
-  },
-  paging: {
-    text: `### Operating Systems: Virtual Memory & Hardware Paging
-
-In modern operating systems, **paging** is a memory management scheme that eliminates the requirement for contiguous allocation of physical RAM [C1].
-
-#### Address Translation & Page Tables
-A logical/virtual address generated by the CPU is segmented into a page number $p$ and page offset $d$:
-- **Virtual Address:** $\\text{VA} = \\langle p, d \\rangle$
-- **Physical Address:** $\\text{PA} = \\langle f, d \\rangle$ where $f$ is the frame index in physical RAM [C1].
-
-#### Effective Memory Access Time (EMAT)
-When translating addresses via hardware Translation Lookaside Buffer (TLB):
-
-$$\\text{EMAT} = h \\cdot (t_{\\text{TLB}} + t_{\\text{RAM}}) + (1 - h) \\cdot (t_{\\text{TLB}} + 2 \\cdot t_{\\text{RAM}})$$
-
-Where:
-- $h$ is the TLB hit ratio (typically $95\\% - 99\\%$) [C2]
-- $t_{\\text{TLB}}$ is the associative hardware cache lookup latency (e.g. $2\\text{ ns}$)
-- $t_{\\text{RAM}}$ is primary physical memory access latency (e.g. $50\\text{ ns}$)
-
-\`\`\`mermaid
-graph TD
-  CPU[CPU Logical Address: p | d] --> TLB{TLB Cache Lookup}
-  TLB -->|TLB Hit| Frame[Physical Frame f]
-  TLB -->|TLB Miss| PageTable[Page Table Lookup in RAM]
-  PageTable --> Frame
-  Frame --> PhysicalMemory[Physical Memory Access: f | d]
-\`\`\`
-
-Multi-level hierarchical paging addresses the memory overhead of contiguous single-level page tables on $64$-bit architectures [C2].`,
-    citations: [
-      {
-        id: "C1",
-        number: 1,
-        source_title: "Silberschatz - Operating System Concepts (10th Ed)",
-        doc_path: "vault/cs/gate_os_virtual_memory.md",
-        heading: "Main Memory › Paging Architecture",
-        page_number: 356,
-        verified: true,
-        score: 0.96,
-        doc_kind: "textbook",
-        excerpt:
-          "Physical memory is divided into fixed-sized blocks called frames; logical memory is divided into blocks of the same size called pages. The hardware translates logical addresses into physical addresses through the per-process page table.",
-      },
-      {
-        id: "C2",
-        number: 2,
-        source_title: "GATE Computer Science - Computer Architecture & OS",
-        doc_path: "vault/cs/gate_paging_notes.md",
-        heading: "Memory Hierarchy › TLB & EMAT",
-        page_number: 118,
-        verified: true,
-        score: 0.91,
-        doc_kind: "exam_notes",
-        excerpt:
-          "A Translation Lookaside Buffer (TLB) is a special small, fast-lookup hardware cache. On TLB miss, a page-table memory reference is incurred, doubling the memory access penalty unless hardware page-table walkers are present.",
-      },
-    ],
-    meta: {
-      answerId: 102,
-      status: "answered",
-      usedUnverified: false,
-      latencyMs: 412,
-      model: "Qwen-2.5-14B-Instruct",
-    },
-  },
-  reranker: {
-    text: `### BGE Reranker v2: Cross-Encoder Architecture
-
-**BGE Reranker v2** is a neural cross-encoder model designed to compute direct, deep cross-attention scores between query tokens and retrieved candidate passages [C1].
-
-#### Bi-Encoder vs. Cross-Encoder Paradigm
-1. **First-Stage Retrieval (Bi-Encoder / Dense Embedding):**
-   Computes isolated vectors $\\mathbf{u} = f_Q(q)$ and $\\mathbf{v} = f_D(d)$, scoring by cosine similarity $\\cos(\\mathbf{u}, \\mathbf{v})$.
-2. **Second-Stage Reranking (Cross-Encoder):**
-   Feeds concatenated pair $[\\text{CLS}] \\circ q \\circ [\\text{SEP}] \\circ d$ through full self-attention layers [C1].
-
-#### Relevance Score Formulation
-The reranker outputs an unnormalized logit passed through a sigmoid or softmax layer:
-
-$$S(q, d) = \\sigma\\left(\\mathbf{W}^T \\cdot \\text{Transformer}(q \\circ d)_{[\\text{CLS}]}\\right)$$
-
-\`\`\`mermaid
-graph TD
-  Query[User Query q] --> DenseRetrieve[Dense Vector Search: Top 100]
-  Query --> Lexical[BM25 Keyword Search: Top 100]
-  DenseRetrieve --> CandidatePool[Merged Candidate Pool: 150 Chunks]
-  Lexical --> CandidatePool
-  CandidatePool --> BGEReranker[BGE Reranker v2 Cross-Encoder]
-  BGEReranker --> GroundedPicks[Top 5 Grounded Passages [C1]]
-\`\`\`
-
-Cross-encoder token interactions capture subtle semantic nuance and negation that bi-encoders fail to discern [C2].`,
-    citations: [
-      {
-        id: "C1",
-        number: 1,
-        source_title: "FlagEmbedding / BGE Technical Report v2",
-        doc_path: "vault/ml/bge_reranker_v2.md",
-        heading: "Architecture & Training Details",
-        page_number: 6,
-        verified: true,
-        score: 0.97,
-        doc_kind: "whitepaper",
-        excerpt:
-          "BGE Reranker v2 is optimized for multi-lingual information retrieval and technical Q&A. Unlike dual-encoder representations, cross-encoder self-attention allows all query tokens to interact with all passage tokens across all transformer layers.",
-      },
-      {
-        id: "C2",
-        number: 2,
-        source_title: "TechRadar Brain Retrieval & Ranking Contract (SEC-37)",
-        doc_path: "vault/system/pipeline_contracts.md",
-        heading: "Multi-Stage Ranking Specification",
-        page_number: 2,
-        verified: true,
-        score: 0.93,
-        doc_kind: "system_spec",
-        excerpt:
-          "Candidate hits retrieved by dense embeddings and BM25 are passed to BGE Reranker v2. Hits with score below 0.30 are discarded to prevent hallucinated grounding.",
-      },
-    ],
-    meta: {
-      answerId: 103,
-      status: "answered",
-      usedUnverified: false,
-      latencyMs: 340,
-      model: "Qwen-2.5-14B-Instruct",
-    },
-  },
-};
-
-export default function AskPage() {
-  const [query, setQuery] = useState("");
-  const [verifiedOnly, setVerifiedOnly] = useState(true);
-  const [streamState, setStreamState] = useState<StreamState>({
-    stage: "idle",
-    text: "",
-    citations: [],
-    statusMessage: "Ready for query input.",
-  });
-  const [selectedCitation, setSelectedCitation] = useState<CitationInfo | null>(null);
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [activeChip, setActiveChip] = useState<string | null>(null);
-  const [copiedAnswer, setCopiedAnswer] = useState(false);
-
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-  // Focus textarea on initial mount
   useEffect(() => {
-    textareaRef.current?.focus();
-  }, []);
+    if (initialQuery) {
+      setQuestion(initialQuery);
+    }
+  }, [initialQuery]);
 
-  // Global keyboard shortcuts (Cmd+Enter to submit, Esc to clear / close)
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-        e.preventDefault();
-        handleSubmitQuery();
-      } else if (e.key === "Escape") {
-        if (isDrawerOpen) {
-          setIsDrawerOpen(false);
-        } else if (query) {
-          e.preventDefault();
-          setQuery("");
-          setActiveChip(null);
+  const submitQuestion = useCallback(
+    async (rawText?: string) => {
+      const q = (rawText ?? question).trim();
+      if (!q || q.length > 500 || busy) return;
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      const exchangeId = `ask-${Date.now()}`;
+      setBusy(true);
+      setGlobalError(null);
+      if (!rawText) setQuestion("");
+
+      setExchanges((prev) => [
+        ...prev,
+        {
+          id: exchangeId,
+          question: q,
+          verifiedOnly,
+          state: {
+            stage: "retrieving",
+            text: "",
+            citations: [],
+            statusMessage: "Searching your knowledge vault...",
+          },
+        },
+      ]);
+
+      try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          "x-tr-request": "1",
+        };
+        const tabSession = getTabSessionId();
+        if (tabSession) headers["x-tr-session"] = tabSession;
+
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ question: q, verified_only: verifiedOnly }),
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          let detail = `Ask failed (${res.status})`;
+          try {
+            const errJson = (await res.json()) as { error?: string; detail?: string };
+            detail = errJson.detail || errJson.error || detail;
+          } catch {
+            // Keep fallback detail
+          }
+          setExchanges((prev) =>
+            prev.map((ex) =>
+              ex.id === exchangeId
+                ? {
+                    ...ex,
+                    state: {
+                      ...ex.state,
+                      stage: "error",
+                      error: detail,
+                      statusMessage: detail,
+                    },
+                  }
+                : ex
+            )
+          );
+          return;
         }
+
+        await parseAskStream(res, {
+          onUpdate: (nextState) => {
+            setExchanges((prev) =>
+              prev.map((ex) =>
+                ex.id === exchangeId ? { ...ex, state: nextState } : ex
+              )
+            );
+          },
+        });
+      } catch (err) {
+        if (!(err instanceof Error && err.name === "AbortError")) {
+          setGlobalError(
+            err instanceof Error ? err.message : "Failed to reach /api/ask."
+          );
+        }
+      } finally {
+        setBusy(false);
       }
     },
-    [query, isDrawerOpen]
+    [busy, question, verifiedOnly]
   );
 
-  const handleSubmitQuery = async (customQuery?: string) => {
-    const q = (customQuery || query).trim();
-    if (!q) return;
-
-    // Reset current stream
-    setStreamState({
-      stage: "retrieving",
-      text: "",
-      citations: [],
-      statusMessage: "Searching Knowledge Vault & Vector Index...",
-    });
-
-    // Check for demo keyword matches
-    const lower = q.toLowerCase();
-    let matchedDemo: (typeof DEMO_RESPONSES)[string] | null = null;
-    if (lower.includes("rbi") || lower.includes("repo") || lower.includes("rate") || lower.includes("inflation")) {
-      matchedDemo = DEMO_RESPONSES.rbi;
-    } else if (lower.includes("pag") || lower.includes("os") || lower.includes("virtual memory") || lower.includes("tlb")) {
-      matchedDemo = DEMO_RESPONSES.paging;
-    } else if (lower.includes("rerank") || lower.includes("bge") || lower.includes("dense") || lower.includes("retriev")) {
-      matchedDemo = DEMO_RESPONSES.reranker;
-    } else {
-      // Default structured response
-      matchedDemo = {
-        text: `### Grounded Synthesis on: "${q}"
-
-Based on the verified passages retrieved from the local knowledge vault [C1], here is the technical summary:
-
-#### Key Principles
-- Grounding verification ensures claims map directly to verified note excerpts [C1].
-- Any non-allowlisted external content is quarantined under **SEC-28** and Decision **D48**.
-- Quantitative performance parameters are bounded and tracked:
-
-$$\\text{Score}(q, d) = \\alpha \\cdot S_{\\text{dense}}(q, d) + (1 - \\alpha) \\cdot S_{\\text{BM25}}(q, d)$$
-
-\`\`\`mermaid
-graph TD
-  UserQuery[Question: ${q.slice(0, 16)}...] --> VaultSearch[Knowledge Vault Search]
-  VaultSearch --> Rerank[BGE Reranker v2]
-  Rerank --> GroundedAnswer[Verified Answer [C1]]
-\`\`\`
-
-All citations are code-checked against vault note bounds [C1].`,
-        citations: [
-          {
-            id: "C1",
-            number: 1,
-            source_title: `Vault Notes for: ${q.slice(0, 30)}`,
-            doc_path: `vault/notes/${q.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 20)}.md`,
-            heading: "Technical Architecture & Grounding",
-            page_number: 1,
-            verified: true,
-            score: 0.95,
-            doc_kind: "knowledge_note",
-            excerpt: `Verified knowledge reference directly addressing the query "${q}". Retrieved via hybrid dense-lexical vector search and scored with BGE Reranker v2.`,
-          },
-        ],
-        meta: {
-          answerId: 200,
-          status: "answered",
-          usedUnverified: false,
-          latencyMs: 310,
-          model: "Qwen-2.5-14B-Instruct",
-        },
-      };
-    }
-
-    // Try executing real /v1/ask if available, else simulate typewriter stream
+  const handleSave = async (exchangeId: string, answerId?: number) => {
+    if (!answerId) return;
     try {
-      // We stream the answer with realistic typewriter animation and telemetry
-      await simulateTypewriterStream({
-        text: matchedDemo.text,
-        citations: matchedDemo.citations,
-        meta: matchedDemo.meta,
-        onUpdate: (updated) => setStreamState(updated),
-        charDelayMs: 8,
-        retrievalDelayMs: 300,
-        rerankDelayMs: 250,
+      await apiFetch<SaveAnswerResponse>(`/api/answers/${answerId}/save`, {
+        method: "POST",
       });
+      setExchanges((prev) =>
+        prev.map((ex) => (ex.id === exchangeId ? { ...ex, saved: true } : ex))
+      );
     } catch (err) {
-      setStreamState({
-        stage: "error",
-        text: "",
-        citations: [],
-        error: String(err),
-        statusMessage: `Error processing query: ${err}`,
-      });
+      setGlobalError(
+        err instanceof BffClientError ? err.detail : "Could not save answer."
+      );
     }
   };
 
-  const handleChipClick = (chip: (typeof QUICK_CHIPS)[0]) => {
-    setActiveChip(chip.label);
-    setQuery(chip.query);
-    handleSubmitQuery(chip.query);
-  };
-
-  const handleCitationClick = (citationId: string) => {
-    // Find citation in current stream
-    const target = streamState.citations.find(
-      (c) => c.id === citationId || c.id === `C${citationId}`
-    );
-    if (target) {
-      setSelectedCitation({
-        ...target,
-        source_title: target.source_title,
-      });
-      setIsDrawerOpen(true);
-    } else {
-      // Fallback placeholder citation
-      setSelectedCitation({
-        id: citationId,
-        source_title: `Grounded Note [${citationId}]`,
-        doc_path: `vault/notes/source_${citationId}.md`,
-        verified: true,
-        excerpt: `Verified grounding excerpt corresponding to citation marker [${citationId}].`,
-      });
-      setIsDrawerOpen(true);
-    }
-  };
-
-  const handleCopyAnswer = async () => {
-    if (!streamState.text) return;
+  const handleFeedback = async (
+    exchangeId: string,
+    answerId: number | undefined,
+    signal: "up" | "down"
+  ) => {
+    if (!answerId) return;
     try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(streamState.text);
-      }
-      setCopiedAnswer(true);
-      setTimeout(() => setCopiedAnswer(false), 2000);
+      await apiFetch("/api/feedback", {
+        method: "POST",
+        body: { kind: "answer", target_id: answerId, signal },
+      });
+      setExchanges((prev) =>
+        prev.map((ex) =>
+          ex.id === exchangeId ? { ...ex, feedback: signal } : ex
+        )
+      );
     } catch {
-      setCopiedAnswer(true);
-      setTimeout(() => setCopiedAnswer(false), 2000);
+      // Ignore silent feedback failure
     }
   };
 
-  const isStreaming = streamState.stage === "answering";
-  const isCompleted = streamState.stage === "completed";
-  const hasAnswer = Boolean(streamState.text);
+  const openCitation = (citationId: string, list: CitationItem[]) => {
+    const found =
+      list.find((c) => c.id === citationId) ??
+      list.find((c) => `C${c.number}` === citationId);
+    if (found) {
+      setDrawerCitation({ current: found, all: list });
+    } else {
+      const el = document.getElementById(`citation-card-${citationId}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100 flex flex-col selection:bg-indigo-950 selection:text-indigo-200">
-      {/* Top Navigation & Status Bar */}
-      <header className="border-b border-zinc-800/80 bg-[#09090b]/80 backdrop-blur-md sticky top-0 z-20 px-4 sm:px-6 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-2.5 h-2.5 rounded-full bg-indigo-500 shadow-sm shadow-indigo-500/80 animate-pulse" />
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-sm font-bold tracking-tight text-zinc-100">
-              TECHRADAR BRAIN
-            </span>
-            <span className="text-zinc-600 font-mono text-xs">//</span>
-            <span className="font-mono text-xs text-indigo-400 font-semibold uppercase tracking-wider">
-              Ask // Grounded Q&A
-            </span>
-          </div>
-        </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Ask"
+        subtitle="Grounded answers from your local vault with SEC-28 inert rendering and up to 120s polling."
+      />
 
-        {/* Security / System Badges */}
-        <div className="flex items-center gap-2 text-[11px] font-mono">
-          <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            SEC-28 Hardened
-          </span>
-          <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-            Model: Qwen-2.5-14B
-          </span>
-          <button
-            type="button"
-            onClick={() => setVerifiedOnly(!verifiedOnly)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs transition-all border ${
-              verifiedOnly
-                ? "bg-emerald-950/80 text-emerald-300 border-emerald-800 shadow-sm shadow-emerald-950"
-                : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
-            }`}
-            title="Toggle strictly verified notes filtering"
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                verifiedOnly ? "bg-emerald-400" : "bg-zinc-500"
-              }`}
-            />
-            <span>Verified Only</span>
-          </button>
-        </div>
-      </header>
+      {globalError && <ErrorState message={globalError} />}
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-6">
-        {/* Search & Query Input Box */}
-        <div className="relative rounded-xl bg-zinc-900/60 border border-zinc-800 focus-within:border-indigo-500/80 focus-within:ring-1 focus-within:ring-indigo-500/50 transition-all shadow-xl shadow-black/40 p-4">
-          <div className="flex items-start gap-3">
-            <div className="mt-1 text-indigo-400">
-              <svg
-                className="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                />
-              </svg>
-            </div>
-
-            <div className="flex-1">
-              <textarea
-                ref={textareaRef}
-                value={query}
-                onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setQuery(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Ask any question grounded in your vault notes... (e.g. RBI rates, GATE OS Paging, Taylor Rule)"
-                rows={3}
-                className="w-full bg-transparent text-sm sm:text-base text-zinc-100 placeholder-zinc-500 resize-none outline-none font-sans leading-relaxed selection:bg-indigo-950"
-                maxLength={500}
-              />
-
-              {/* Bottom controls & keyboard shortcuts */}
-              <div className="mt-3 pt-2 border-t border-zinc-800/60 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-3 text-xs font-mono text-zinc-500">
-                  <span className="flex items-center gap-1">
-                    <kbd className="px-1.5 py-0.5 bg-zinc-950 border border-zinc-800 rounded text-[10px] text-zinc-400 uppercase">
-                      ⌘ + Enter
-                    </kbd>
-                    <span>to ask</span>
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <kbd className="px-1.5 py-0.5 bg-zinc-950 border border-zinc-800 rounded text-[10px] text-zinc-400 uppercase">
-                      Esc
-                    </kbd>
-                    <span>to clear</span>
-                  </span>
-                  <span className="text-[11px] text-zinc-600">
-                    {query.length}/500
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {query && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuery("");
-                        setActiveChip(null);
-                        textareaRef.current?.focus();
-                      }}
-                      className="px-2.5 py-1 text-xs font-mono text-zinc-400 hover:text-zinc-200 transition-colors"
-                    >
-                      Clear
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => handleSubmitQuery()}
-                    disabled={!query.trim() || isStreaming}
-                    className="px-4 py-1.5 text-xs font-mono font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-md shadow-indigo-950/80 flex items-center gap-1.5 transition-all"
-                  >
-                    {isStreaming ? (
-                      <>
-                        <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                        <span>Streaming...</span>
-                      </>
-                    ) : (
-                      <>
-                        <svg
-                          className="w-3.5 h-3.5 text-indigo-200"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M13 10V3L4 14h7v7l9-11h-7z"
-                          />
-                        </svg>
-                        <span>Ask Brain</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Quick Chips Row */}
-        <div className="space-y-1.5">
-          <span className="text-[11px] font-mono text-zinc-500 uppercase tracking-wider block">
-            Suggested Knowledge Searches:
-          </span>
-          <div className="flex flex-wrap gap-2">
-            {QUICK_CHIPS.map((chip) => {
-              const isActive = activeChip === chip.label;
-              return (
-                <button
-                  key={chip.label}
-                  type="button"
-                  onClick={() => handleChipClick(chip)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-all border ${
-                    isActive
-                      ? "bg-indigo-950/90 text-indigo-300 border-indigo-500/80 shadow-sm shadow-indigo-950"
-                      : "bg-zinc-900/60 hover:bg-zinc-850 text-zinc-300 border-zinc-800 hover:border-zinc-700"
-                  }`}
-                >
-                  <span className="text-indigo-400 mr-1.5">#</span>
-                  {chip.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Status Pipeline Bar (Retrieving -> Reranking -> Answering -> Done) */}
-        {streamState.stage !== "idle" && (
-          <div className="p-3.5 rounded-lg bg-zinc-950 border border-zinc-800/90 shadow-md">
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
-              <div className="flex items-center gap-2">
-                {streamState.stage === "retrieving" && (
-                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping" />
-                )}
-                {streamState.stage === "reranking" && (
-                  <span className="w-2 h-2 rounded-full bg-violet-400 animate-ping" />
-                )}
-                {streamState.stage === "answering" && (
-                  <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
-                )}
-                {streamState.stage === "completed" && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                )}
-                {streamState.stage === "error" && (
-                  <span className="w-2 h-2 rounded-full bg-rose-500" />
-                )}
-                <span className="text-zinc-300 font-medium capitalize">
-                  {streamState.statusMessage || streamState.stage}
-                </span>
-              </div>
-
-              {/* Progress Steps Indicators */}
-              <div className="flex items-center gap-1.5 text-[10px] text-zinc-500">
-                <span
-                  className={`px-2 py-0.5 rounded ${
-                    streamState.stage === "retrieving"
-                      ? "bg-cyan-950 text-cyan-300 border border-cyan-800 font-bold"
-                      : "bg-zinc-900 text-zinc-500"
-                  }`}
-                >
-                  1. Dense Retrieve
-                </span>
-                <span>›</span>
-                <span
-                  className={`px-2 py-0.5 rounded ${
-                    streamState.stage === "reranking"
-                      ? "bg-violet-950 text-violet-300 border border-violet-800 font-bold"
-                      : "bg-zinc-900 text-zinc-500"
-                  }`}
-                >
-                  2. BGE Rerank
-                </span>
-                <span>›</span>
-                <span
-                  className={`px-2 py-0.5 rounded ${
-                    streamState.stage === "answering"
-                      ? "bg-indigo-950 text-indigo-300 border border-indigo-700 font-bold"
-                      : streamState.stage === "completed"
-                      ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
-                      : "bg-zinc-900 text-zinc-500"
-                  }`}
-                >
-                  3. Grounded Synthesis
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Answer Streaming Area */}
-        {hasAnswer ? (
-          <div className="rounded-xl bg-zinc-950/90 border border-zinc-800/90 shadow-2xl p-6 sm:p-7 space-y-6">
-            {/* Header / Meta Bar */}
-            <div className="flex items-center justify-between pb-4 border-b border-zinc-800/80">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-semibold bg-indigo-950/80 text-indigo-300 border border-indigo-800">
-                  Grounded Response
-                </span>
-                {streamState.meta?.latencyMs && (
-                  <span className="text-xs font-mono text-zinc-500">
-                    {streamState.meta.latencyMs}ms
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopyAnswer}
-                  className="px-2.5 py-1 text-xs font-mono text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 border border-zinc-800/80 rounded transition-colors flex items-center gap-1"
-                >
-                  {copiedAnswer ? "Copied!" : "Copy Markdown"}
-                </button>
-              </div>
-            </div>
-
-            {/* Warning if unverified notes were used */}
-            {streamState.meta?.usedUnverified && (
-              <div className="p-3 rounded-lg bg-amber-950/40 border border-amber-800/60 text-amber-300 text-xs font-mono flex items-center gap-2">
-                <svg
-                  className="w-4 h-4 text-amber-400 shrink-0"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                  />
-                </svg>
-                <span>
-                  Notice: This response incorporates unverified notes. Corroborate claims against primary documents.
-                </span>
-              </div>
-            )}
-
-            {/* Safe Markdown Answer Body */}
-            <div className="prose prose-invert max-w-none">
-              <Streamdown
-                content={streamState.text}
-                onCitationClick={handleCitationClick}
-                isStreaming={isStreaming}
-              />
-            </div>
-
-            {/* Grounded Citations Bar */}
-            {streamState.citations.length > 0 && (
-              <div className="pt-4 border-t border-zinc-800/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    Knowledge Vault Citations ({streamState.citations.length})
-                  </span>
-                  <span className="text-[11px] font-mono text-zinc-500">
-                    Tap [C#] badge to inspect verified excerpt
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {streamState.citations.map((c) => {
-                    const badgeLabel = c.id.startsWith("C") ? c.id : `C${c.id}`;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => handleCitationClick(c.id)}
-                        className="p-2.5 rounded-lg bg-zinc-900/60 hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-600/80 text-left transition-all flex items-start gap-2.5 group"
-                      >
-                        <span className="px-1.5 py-0.5 rounded text-xs font-mono font-bold bg-emerald-950 text-emerald-400 border border-emerald-800 group-hover:border-emerald-500 shrink-0 mt-0.5">
-                          [{badgeLabel}]
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <span className="text-xs text-zinc-200 group-hover:text-white font-medium block truncate">
-                            {c.source_title}
-                          </span>
-                          <span className="text-[11px] text-zinc-500 font-mono block truncate mt-0.5">
-                            {c.doc_path || "vault/notes/document.md"}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Monospace Metadata Footer */}
-            {isCompleted && (
-              <div className="pt-3 border-t border-zinc-900 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
-                <div className="flex items-center gap-3">
-                  <span>STATUS: 200 OK</span>
-                  <span>•</span>
-                  <span>GROUNDING: VERIFIED</span>
-                  <span>•</span>
-                  <span>SEC-28: ENFORCED</span>
-                </div>
-                <span>TechRadar Cyber-Academic v0.1</span>
-              </div>
-            )}
-          </div>
-        ) : (
-          /* Empty / Initial Welcome Banner */
-          <div className="rounded-xl bg-zinc-950/40 border border-zinc-800/60 p-8 sm:p-10 text-center space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-indigo-950/60 border border-indigo-800/80 text-indigo-400 mx-auto flex items-center justify-center shadow-lg shadow-indigo-950/40">
-              <svg
-                className="w-6 h-6"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-                />
-              </svg>
-            </div>
-
-            <div className="space-y-1">
-              <h2 className="text-base font-semibold text-zinc-100 font-mono tracking-wide">
-                Grounded Knowledge Synthesis Engine
-              </h2>
-              <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
-                Query technical study notes, exam syllabi, and economic reports with code-checked citation badges <code className="text-emerald-400 font-mono">[C1]</code>, KaTeX LaTeX math, and structured Mermaid diagrams.
-              </p>
-            </div>
-
-            <div className="pt-2 flex flex-wrap justify-center gap-3 text-xs font-mono text-zinc-500">
-              <span className="flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Zero Hallucination Policy
-              </span>
-              <span>•</span>
-              <span className="flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-                SEC-28 Markdown-Only
-              </span>
-              <span>•</span>
-              <span className="flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-violet-500" />
-                BGE Reranker v2
-              </span>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {/* Interactive Citation Drawer */}
-      <CitationDrawer
-        isOpen={isDrawerOpen}
-        onClose={() => setIsDrawerOpen(false)}
-        citation={selectedCitation}
-        allCitations={streamState.citations}
-        onSelectCitation={(c) => setSelectedCitation(c)}
-        onAskFollowUp={(topic) => {
-          setQuery(topic);
-          handleSubmitQuery(topic);
+      {/* Question Composer */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submitQuestion();
         }}
+        className="obsidian-panel space-y-3 p-4"
+      >
+        <label htmlFor="ask-input" className="sr-only">
+          Ask a question
+        </label>
+        <textarea
+          id="ask-input"
+          rows={3}
+          maxLength={500}
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              e.preventDefault();
+              void submitQuestion();
+            }
+          }}
+          placeholder="Ask anything grounded in your notes, textbooks, or briefings (max 500 chars)..."
+          className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+            <input
+              type="checkbox"
+              checked={verifiedOnly}
+              onChange={(e) => setVerifiedOnly(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+            />
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Verified sources only</span>
+          </label>
+
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-xs text-zinc-500">
+              {question.length}/500
+            </span>
+            <button
+              type="submit"
+              disabled={!question.trim() || busy}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {busy ? "Asking..." : "Ask"}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {/* Exchanges */}
+      {exchanges.length === 0 ? (
+        <EmptyState
+          title="No questions asked yet"
+          description="Submit a question above to query your local knowledge vault via the BFF pipeline."
+        />
+      ) : (
+        <div className="space-y-6">
+          {exchanges.map((ex) => {
+            const { state } = ex;
+            const isWorking =
+              state.stage === "retrieving" ||
+              state.stage === "reranking" ||
+              state.stage === "answering";
+
+            return (
+              <article key={ex.id} className="obsidian-panel space-y-4 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+                  <h2 className="break-words text-sm font-semibold text-zinc-100">
+                    {ex.question}
+                  </h2>
+                  {ex.verifiedOnly && (
+                    <span className="rounded border border-emerald-500/30 bg-emerald-950/50 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                      Verified only
+                    </span>
+                  )}
+                </div>
+
+                {isWorking && (
+                  <div className="flex items-center gap-2 font-mono text-xs text-emerald-400">
+                    <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+                    <span>{state.statusMessage || "Working..."}</span>
+                  </div>
+                )}
+
+                {state.error && <ErrorState message={state.error} />}
+
+                {state.meta?.usedUnverified && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>
+                      This answer drew from unverified or flagged notes. Verify before relying on it.
+                    </span>
+                  </div>
+                )}
+
+                {state.text && (
+                  <Streamdown
+                    content={state.text}
+                    isStreaming={state.stage === "answering"}
+                    onCitationClick={(cid) => openCitation(cid, state.citations)}
+                  />
+                )}
+
+                {/* Structured Citation Cards below the answer (SEC-28) */}
+                {state.citations.length > 0 && (
+                  <div className="space-y-2 border-t border-zinc-800 pt-3">
+                    <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Citations ({state.citations.length})
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {state.citations.map((c) => (
+                        <button
+                          key={c.id}
+                          id={`citation-card-${c.id}`}
+                          type="button"
+                          onClick={() => openCitation(c.id, state.citations)}
+                          className="flex flex-col items-start rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-left transition-colors hover:border-emerald-500/40"
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-semibold text-emerald-400">
+                              [{c.id}]
+                            </span>
+                            {c.verified === true && (
+                              <span className="font-mono text-[10px] text-emerald-400">
+                                verified
+                              </span>
+                            )}
+                            {c.verified === false && (
+                              <span className="font-mono text-[10px] text-amber-400">
+                                unverified
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 break-words text-xs font-medium text-zinc-100">
+                            {c.source_title}
+                          </div>
+                          {c.heading && (
+                            <div className="mt-0.5 break-words font-mono text-[11px] text-zinc-400">
+                              {c.heading}
+                            </div>
+                          )}
+                          {c.doc_path && (
+                            <div className="mt-0.5 break-all font-mono text-[10px] text-zinc-500">
+                              {c.doc_path}
+                            </div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Actions */}
+                {state.stage === "completed" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard?.writeText(state.text);
+                          } catch {
+                            // Clipboard unavailable
+                          }
+                          setCopiedId(ex.id);
+                          window.setTimeout(() => setCopiedId(null), 1500);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-300 hover:border-zinc-700"
+                      >
+                        {copiedId === ex.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+
+                      {state.meta?.answerId && (
+                        <button
+                          type="button"
+                          disabled={ex.saved}
+                          onClick={() =>
+                            void handleSave(ex.id, state.meta?.answerId)
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-300 hover:border-zinc-700 disabled:text-emerald-400"
+                        >
+                          {ex.saved ? (
+                            <>
+                              <BookmarkCheck className="h-3.5 w-3.5" />
+                              Saved to Vault
+                            </>
+                          ) : (
+                            <>
+                              <BookmarkPlus className="h-3.5 w-3.5" />
+                              Save to Vault
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {state.meta?.answerId && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label="Mark answer helpful"
+                          onClick={() =>
+                            void handleFeedback(ex.id, state.meta?.answerId, "up")
+                          }
+                          className={`rounded-lg border p-1.5 ${
+                            ex.feedback === "up"
+                              ? "border-emerald-500/50 bg-emerald-950/50 text-emerald-300"
+                              : "border-zinc-800 bg-zinc-900 text-zinc-400"
+                          }`}
+                        >
+                          <ThumbsUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Mark answer unhelpful"
+                          onClick={() =>
+                            void handleFeedback(ex.id, state.meta?.answerId, "down")
+                          }
+                          className={`rounded-lg border p-1.5 ${
+                            ex.feedback === "down"
+                              ? "border-rose-500/50 bg-rose-950/50 text-rose-300"
+                              : "border-zinc-800 bg-zinc-900 text-zinc-400"
+                          }`}
+                        >
+                          <ThumbsDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <CitationDrawer
+        isOpen={Boolean(drawerCitation)}
+        onClose={() => setDrawerCitation(null)}
+        citation={drawerCitation?.current ?? null}
+        allCitations={drawerCitation?.all ?? []}
+        onSelectCitation={(c) =>
+          setDrawerCitation((prev) => (prev ? { ...prev, current: c } : null))
+        }
+        onAskFollowUp={(topic) => void submitQuestion(topic)}
       />
     </div>
+  );
+}
+
+export default function AskPage(): React.JSX.Element {
+  return (
+    <Suspense fallback={<LoadingState label="Initializing Ask..." />}>
+      <AskContent />
+    </Suspense>
   );
 }

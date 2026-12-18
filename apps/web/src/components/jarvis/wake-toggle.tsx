@@ -23,7 +23,9 @@ export function WakeToggle({ enabled, onToggle }: WakeToggleProps) {
     } catch {
       // localStorage may be disabled or sandboxed
     }
-  }, [onToggle]);
+    // Intentionally restore persisted wake preference once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleToggle = (val: boolean) => {
     onToggle(val);
