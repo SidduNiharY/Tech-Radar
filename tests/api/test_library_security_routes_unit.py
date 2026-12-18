@@ -116,6 +116,38 @@ def test_chapters_of_an_unknown_doc_is_404_and_ids_are_bounded(settings) -> None
         assert c.get(f"/v1/library/docs/{bad}/chapters", headers=AUTH).status_code == 422
 
 
+def test_mark_chapter_read_defers_make_chapter_cards(settings) -> None:
+    unread = _chapter(1, read_at=None)
+    already = _chapter(2, read_at=READY)
+    session = ScriptedSession(rows={(LibraryChapter, 101): unread, (LibraryChapter, 102): already})
+    defer = FakeDefer()
+    app = create_app(settings)
+    use_fakes(app, session, defer)
+    c = TestClient(app)
+
+    r = c.post("/v1/library/chapters/101/read", headers=AUTH)
+    assert r.status_code == 202
+    assert r.json() == {"chapter_id": 101, "queued": True, "already_read": False}
+    assert defer.calls == [("make_chapter_cards", {"chapter_id": 101})]
+
+    r2 = c.post("/v1/library/chapters/102/read", headers=AUTH)
+    assert r2.status_code == 202
+    assert r2.json() == {"chapter_id": 102, "queued": False, "already_read": True}
+    assert len(defer.calls) == 1
+
+    assert c.post("/v1/library/chapters/999/read", headers=AUTH).status_code == 404
+    assert c.post("/v1/library/chapters/0/read", headers=AUTH).status_code == 422
+
+
+def test_mark_chapter_read_503_when_queue_unavailable(settings) -> None:
+    session = ScriptedSession(rows={(LibraryChapter, 101): _chapter(1, read_at=None)})
+    app = create_app(settings)
+    use_fakes(app, session, FakeDefer(fail=True))
+    r = TestClient(app).post("/v1/library/chapters/101/read", headers=AUTH)
+    assert r.status_code == 503
+    assert r.json() == {"detail": "Service unavailable"}
+
+
 # --- quarantine -------------------------------------------------------------------------
 
 
@@ -139,6 +171,92 @@ def test_quarantine_list_shows_a_name_not_a_path(settings) -> None:
         }
     ]
     assert session.only_selects() and session.wrote_nothing()
+
+
+def test_quarantine_propose_release_and_delete_issue_tickets_without_acting(
+    settings, monkeypatch
+) -> None:
+    from techradar.api.routes import quarantine as qroute
+    from techradar.db.models import PendingAction
+    from techradar.tickets import ACTIONS, Ticket
+
+    tab = "tab0123456789abcdef"
+    created: list[dict[str, Any]] = []
+
+    async def fake_release_prompt(_session: Any, item_id: int) -> str | None:
+        return "Release evil.pdf? It will be processed as flagged." if item_id == 3 else None
+
+    async def fake_delete_prompt(_session: Any, item_id: int) -> str | None:
+        return "Delete evil.pdf? The held file is removed for good." if item_id == 3 else None
+
+    async def fake_create_ticket(_session: Any, **kw: Any) -> Ticket:
+        created.append(kw)
+        return Ticket(
+            id=len(created),
+            token="a" * 32,
+            summary=kw["summary"],
+            expires_at=kw["now"] + timedelta(seconds=60),
+        )
+
+    monkeypatch.setattr(qroute, "release_prompt", fake_release_prompt)
+    monkeypatch.setattr(qroute, "delete_prompt", fake_delete_prompt)
+    monkeypatch.setattr(qroute, "create_ticket", fake_create_ticket)
+
+    session = ScriptedSession()
+    app = create_app(settings)
+    use_fakes(app, session, FakeDefer())
+    c = TestClient(app)
+
+    r_rel = c.post(
+        "/v1/quarantine/3/propose-release",
+        headers={**AUTH, "X-TR-Session": tab},
+    )
+    assert r_rel.status_code == 200
+    assert r_rel.json()["ticket"]["token"] == "a" * 32
+    assert r_rel.json()["ticket"]["expires_at"] == "2026-11-22T09:01:00Z"
+    assert created[0]["action"] == "quarantine.release"
+    assert created[0]["action"] in ACTIONS
+    assert created[0]["args"] == {"id": 3}
+    assert created[0]["channel"] == "web"
+    assert created[0]["session_id"] == f"web:{tab}"
+
+    r_del = c.post(
+        "/v1/quarantine/3/propose-delete",
+        headers={**AUTH, "X-TR-Session": tab},
+    )
+    assert r_del.status_code == 200
+    assert created[1]["action"] == "quarantine.delete"
+    assert created[1]["action"] in ACTIONS
+    assert created[1]["args"] == {"id": 3}
+    assert session.commits == 2
+    assert not any(isinstance(o, PendingAction) for o in session.deleted)
+
+    # Unknown / already handled item -> 404
+    assert (
+        c.post(
+            "/v1/quarantine/999/propose-release", headers={**AUTH, "X-TR-Session": tab}
+        ).status_code
+        == 404
+    )
+    assert (
+        c.post(
+            "/v1/quarantine/999/propose-delete", headers={**AUTH, "X-TR-Session": tab}
+        ).status_code
+        == 404
+    )
+
+    # Missing or invalid X-TR-Session -> 400
+    assert c.post("/v1/quarantine/3/propose-release", headers=AUTH).status_code == 400
+    assert (
+        c.post(
+            "/v1/quarantine/3/propose-delete", headers={**AUTH, "X-TR-Session": "bad"}
+        ).status_code
+        == 400
+    )
+    # Missing auth -> 401
+    assert (
+        c.post("/v1/quarantine/3/propose-release", headers={"X-TR-Session": tab}).status_code == 401
+    )
 
 
 # --- security: alerts and heartbeat -----------------------------------------------------

@@ -108,3 +108,35 @@ async def test_resume_bulk_job_purges_deleted_held_docs(monkeypatch: pytest.Monk
     purge.assert_awaited_once_with(session, library_dir=tmp_path / "library")
     # It deletes rows (the doc and what hangs off it) and flushes only: the job commits.
     session.commit.assert_awaited()
+
+
+async def test_intake_library_scans_web_uploads_folder(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Web uploads saved in data/library-uploads flow through intake_library (D48, SEC-57)."""
+    session = AsyncMock()
+    factory = MagicMock()
+    factory.return_value.__aenter__ = AsyncMock(return_value=session)
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    deps = SimpleNamespace(
+        session_factory=factory,
+        library_inbox=tmp_path / "library-inbox",
+        library_dir=tmp_path / "library",
+    )
+    settings = SimpleNamespace(
+        data_dir=tmp_path,
+        library_packs_dir=tmp_path / "library-packs",
+        telegram_owner_chat_id=1,
+    )
+    plan_mock = AsyncMock(return_value=[42])
+    monkeypatch.setattr(tasks, "plan_library_intake", plan_mock)
+    monkeypatch.setattr(tasks, "load_limits", lambda _path: {"library": {"pdf": 100}})
+
+    ids = await tasks.intake_library(settings, deps)  # type: ignore[arg-type]
+    assert ids == [42]
+    inboxes = plan_mock.await_args.args[1]
+    assert inboxes == [
+        (tmp_path / "library-inbox", "library"),
+        (tmp_path / "library-uploads", "library"),
+        (tmp_path / "library-packs", "pack"),
+    ]
+    session.commit.assert_awaited_once()

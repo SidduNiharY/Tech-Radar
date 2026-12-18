@@ -28,6 +28,24 @@ PHASE4_PATHS = {
     "/v1/settings",
 }
 
+WRITE_AND_UPLOAD_OPERATIONS: dict[str, set[str]] = {
+    "/v1/library/uploads": {"post"},
+    "/v1/library/chapters/{chapter_id}/read": {"post"},
+    "/v1/quarantine/{item_id}/propose-release": {"post"},
+    "/v1/quarantine/{item_id}/propose-delete": {"post"},
+    "/v1/tickets/confirm": {"post"},
+    "/v1/today/takes": {"post"},
+    "/v1/planner/checkin": {"get", "post"},
+    "/v1/planner/sessions": {"post"},
+    "/v1/planner/sessions/current": {"get"},
+    "/v1/planner/sessions/{session_id}/stop": {"post"},
+    "/v1/feedback": {"post"},
+    "/v1/profile": {"get", "put"},
+    "/v1/profile/proposals/{rule_id}/approve": {"post"},
+    "/v1/profile/proposals/{rule_id}/ignore": {"post"},
+    "/v1/settings": {"get", "put"},
+}
+
 
 def test_export_writes_the_real_routes(tmp_path: Path) -> None:
     target = tmp_path / "openapi.json"
@@ -78,3 +96,25 @@ def test_export_openapi_error_handling(tmp_path: Path, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(Path, "write_text", mock_write_text)
     assert main(["--output", str(tmp_path / "fail.json")]) == 1
+
+
+def test_export_includes_write_and_upload_operations(tmp_path: Path) -> None:
+    paths = export_openapi(tmp_path / "openapi.json")["paths"]
+    for path, expected_methods in WRITE_AND_UPLOAD_OPERATIONS.items():
+        assert path in paths, f"missing OpenAPI path {path}"
+        assert expected_methods <= set(paths[path]), (path, set(paths[path]))
+
+    upload_headers = {
+        p["name"].lower()
+        for p in paths["/v1/library/uploads"]["post"].get("parameters", [])
+        if p["in"] == "header"
+    }
+    assert "x-tr-filename" in upload_headers
+
+
+def test_export_is_byte_for_byte_deterministic(tmp_path: Path) -> None:
+    first = tmp_path / "first.json"
+    second = tmp_path / "second.json"
+    export_openapi(first)
+    export_openapi(second)
+    assert first.read_bytes() == second.read_bytes()

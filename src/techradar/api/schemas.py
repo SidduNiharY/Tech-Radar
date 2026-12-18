@@ -9,8 +9,18 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
+from techradar.feedback.patterns import Mode
+from techradar.feedback.rules import StyleField, StyleRule
+from techradar.feedback.signals import FeedbackResult, Signal, TargetKind
 from techradar.planner.progress import Pattern, WeekProgress
 from techradar.planner.sessions import Goal
 from techradar.schemas.pipeline import Section
@@ -25,9 +35,23 @@ __all__ = [
     "AlertOut",
     "AskResponse",
     "ChapterOut",
+    "ChapterReadResponse",
+    "CheckinOut",
+    "CheckinRequest",
+    "CreateTakeRequest",
     "DocOut",
+    "FeedbackRequest",
+    "FeedbackResponse",
     "HeartbeatOut",
+    "ProfileStyleUpdateRequest",
+    "ProfileStyleUpdateResponse",
     "QuarantineOut",
+    "StartSessionRequest",
+    "StopSessionOut",
+    "StudySessionOut",
+    "StyleRuleIn",
+    "TakeQueuedResponse",
+    "UploadResponse",
     "CountdownOut",
     "CoverageCell",
     "CutoffOut",
@@ -106,6 +130,80 @@ class TodayResponse(_Out):
     date: date
     items: list[TodayItem] = Field(default_factory=list)
     plan_lines: list[str] = Field(default_factory=list)
+
+
+class CreateTakeRequest(_In):
+    """One-line owner take on a briefing (max 500 characters)."""
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    briefing_id: Annotated[int, Field(ge=1, le=2**63 - 1, strict=True)] | None = None
+
+
+class TakeQueuedResponse(_Out):
+    """Confirmation that the take save job was queued for the worker."""
+
+    briefing_id: int
+    queued: bool
+
+
+# --- planner (Phase 5) ------------------------------------------------------------------
+
+
+class CheckinRequest(_In):
+    """Daily sleep / energy / mood check-in scores (1..5; at least one required)."""
+
+    sleep: Annotated[int, Field(ge=1, le=5, strict=True)] | None = None
+    energy: Annotated[int, Field(ge=1, le=5, strict=True)] | None = None
+    mood: Annotated[int, Field(ge=1, le=5, strict=True)] | None = None
+
+    @model_validator(mode="after")
+    def _at_least_one(self) -> CheckinRequest:
+        if self.sleep is None and self.energy is None and self.mood is None:
+            raise ValueError("Provide at least one of sleep, energy, or mood")
+        return self
+
+
+class CheckinOut(_Out):
+    date: date
+    sleep_band: int | None = None
+    energy: int | None = None
+    mood: int | None = None
+
+
+class StartSessionRequest(_In):
+    goal: Goal
+    topic: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
+class StudySessionOut(_Out):
+    id: int
+    goal: Goal
+    topic: str
+    started_at: datetime
+    ended_at: datetime | None = None
+    minutes: int | None = None
+
+
+class StopSessionOut(_Out):
+    id: int
+    goal: Goal
+    topic: str
+    minutes: int
+    ended_at: datetime
+    revision_dates: list[date] = Field(default_factory=list)
+
+
+# --- feedback (Phase 11 Task 2) ---------------------------------------------------------
+
+
+class FeedbackRequest(_In):
+    kind: TargetKind
+    target_id: Annotated[int, Field(ge=1, le=2**63 - 1, strict=True)]
+    signal: Signal
+
+
+class FeedbackResponse(_Out):
+    result: FeedbackResult
 
 
 # --- ask --------------------------------------------------------------------------------
@@ -516,6 +614,32 @@ class ProfileResponse(_Out):
     reports: list[ReportOut] = Field(default_factory=list)
 
 
+class StyleRuleIn(_In):
+    """One structured style rule, strictly validated against SEC-48 `StyleRule`."""
+
+    mode: Mode | None = None
+    field: StyleField
+    value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+    @model_validator(mode="after")
+    def _validate_style_rule(self) -> StyleRuleIn:
+        try:
+            StyleRule(mode=self.mode, field=self.field, value=self.value)
+        except ValidationError:
+            raise ValueError("Invalid style rule value") from None
+        return self
+
+
+class ProfileStyleUpdateRequest(_In):
+    """Batch update of active style rules from the web profile screen (SEC-48)."""
+
+    rules: Annotated[list[StyleRuleIn], Field(min_length=1, max_length=20)]
+
+
+class ProfileStyleUpdateResponse(_Out):
+    rules: list[RuleOut] = Field(default_factory=list)
+
+
 # --- library, quarantine, security (Phase 4 Task 5b) -----------------------------------------
 
 
@@ -539,6 +663,22 @@ class ChapterOut(_Out):
     pages: str | None = None
     read: bool
     has_summary: bool
+
+
+class ChapterReadResponse(_Out):
+    """Result of queueing chapter card/revision generation on mark-read."""
+
+    chapter_id: int
+    queued: bool
+    already_read: bool
+
+
+class UploadResponse(_Out):
+    """Result of saving a library upload to `data/library-uploads` (D48, SEC-57)."""
+
+    name: str
+    size_bytes: int
+    queued: bool
 
 
 class QuarantineOut(_Out):

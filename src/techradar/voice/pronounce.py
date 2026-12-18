@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from statistics import fmean
 from typing import Any, Protocol
 
-import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from techradar.voice.align import ctc_force_align, phone_scores, to_vocab_ids
@@ -104,7 +104,7 @@ def score_words(
         try:
             alignment = ctc_force_align(lp, target_ids, blank=model.blank_id)
             p_scores = phone_scores(lp, alignment, target_ids)
-            word_score = float(np.mean(p_scores)) if p_scores else 1.0
+            word_score = float(fmean(p_scores)) if p_scores else 1.0
         except Exception:
             word_score = 1.0
 

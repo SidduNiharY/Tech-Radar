@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as day_time
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from techradar.exams.mock_intake import MOCK_FILE_REPLIES, collect_mock_results,
 from techradar.exams.pyq_intake import PYQ_RECORDS_DIR, collect_pyq_results, queue_gate_papers
 from techradar.exams.sources import enqueue_sources_digest, run_suggest_topic_sources
 from techradar.exams.syllabus import sync_syllabus
+from techradar.feedback.edits import record_vault_edits
 from techradar.feedback.jobs import run_nightly_patterns
 from techradar.feedback.pairs import run_pair
 from techradar.feedback.report import run_weekly_report
@@ -96,6 +97,7 @@ from techradar.rag.rerank import CrossEncoderReranker
 from techradar.rag.retrieve import RagDeps, retrieve
 from techradar.security.urls import load_allowlist
 from techradar.settings import Settings, get_settings
+from techradar.vault.frontmatter import SKILL_STATUSES, set_skill_status
 from techradar.voice.engines import NOT_SET_UP_TEXT as VOICE_UNAVAILABLE_REPLY
 from techradar.voice.engines import EnginesNotApproved, load_engines
 from techradar.voice.practice_time import run_english_reminder
@@ -128,6 +130,7 @@ from techradar.worker.names import (
     REFLECTION_SAVE,
     SAVE_CHECK,
     SAVE_TAKE,
+    SET_SKILL_STATUS,
     VOICE_QUEUE,
 )
 from techradar.world.econ import collect_official, load_official_domains
@@ -249,7 +252,11 @@ async def intake_library(settings: Settings, deps: IndexDeps) -> list[int]:
 
         ids = await plan_library_intake(
             session,
-            [(deps.library_inbox, "library"), (settings.library_packs_dir, "pack")],
+            [
+                (deps.library_inbox, "library"),
+                (settings.data_dir / "library-uploads", "library"),
+                (settings.library_packs_dir, "pack"),
+            ],
             deps.library_dir,
             time.time(),
             load_limits(limits_path),
@@ -683,6 +690,49 @@ async def health_job(timestamp: int | None = None) -> None:  # periodic: gets ti
             backup_status=read_backup_status(settings.data_dir / "status" / "backup.json"),
         )
         await session.commit()
+
+
+@app.task(queue="io", name=SET_SKILL_STATUS)
+@alert_on_failure("set_skill_status_job")
+async def set_skill_status_job(
+    name: str,
+    status: str,
+    today_iso: str | None = None,
+) -> str:
+    """Update a skill page's YAML frontmatter in the vault and report via outbox.
+
+    Deferred from the Telegram `/skill` command so the internet-adjacent `bot`
+    container never needs `data/vault` mounted (SEC-26).
+    """
+    settings = _get_settings()
+    cleaned_name = name.strip()[:80]
+    norm_status = status.strip().lower()
+    if not cleaned_name:
+        reply = "Use /skill <name> <status>, with status not_started, learning or built."
+    elif norm_status not in SKILL_STATUSES:
+        reply = "Status must be not_started, learning or built."
+    else:
+        try:
+            today = date.fromisoformat(today_iso) if today_iso else local_date(datetime.now(UTC))
+        except ValueError:
+            today = local_date(datetime.now(UTC))
+        vault_root = settings.data_dir / "vault"
+        skills_dir = vault_root / "skills"
+        if vault_root.is_symlink() or skills_dir.is_symlink():
+            reply = f"No skill page called {cleaned_name}."
+        else:
+            reply = await set_skill_status(vault_root, cleaned_name, norm_status, today)
+
+    session_factory = make_session_factory("app", settings)
+    async with session_factory() as session:
+        await enqueue_message(
+            session,
+            chat_id=settings.telegram_owner_chat_id,
+            text=reply,
+            purpose="skill_update",
+        )
+        await session.commit()
+    return reply
 
 
 # --- Phase 8: exams ---------------------------------------------------------------
@@ -1776,6 +1826,26 @@ async def weekly_report_job(timestamp: int | None = None) -> None:
         )
         await session.commit()
     logger.info("weekly report: %s", result.model_dump())
+
+
+@app.periodic(cron="20 * * * *")  # hourly at :20
+@app.task(queue="io", queueing_lock="vault_edits_queued", name="vault_edits_job")
+@alert_on_failure("vault_edits_job")
+async def vault_edits_job(timestamp: int | None = None) -> None:
+    """Hourly: scan generated vault notes safely and record owner edits (Phase 11 Task 3)."""
+    settings = _get_settings()
+    snapshot_dir = settings.data_dir / "generated-snapshots"
+    session_factory = make_session_factory("app", settings)
+    async with session_factory() as session:
+        recorded = await record_vault_edits(
+            session,
+            settings.vault_dir,
+            snapshot_dir,
+            datetime.now(UTC),
+            skip=settings.index_skip,
+        )
+        await session.commit()
+    logger.info("vault edits recorded: %d", recorded)
 
 
 @app.periodic(cron="45 18 * * *")  # 18:45 UTC = 00:15 IST

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-import httpx
 from pydantic import BaseModel, ConfigDict
 
 from techradar.practice.grammar import GrammarRule
+
+if TYPE_CHECKING:
+    import httpx
 
 RULE_MAP: dict[str, GrammarRule] = {
     "EN_A_VS_AN": GrammarRule.ARTICLES,

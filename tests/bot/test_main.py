@@ -115,8 +115,9 @@ async def test_post_init_wires_the_quarantine_dependencies(
     await bot_main.post_init(application)  # type: ignore[arg-type]
     assert application.bot_data["session_factory"] is factory
     assert application.bot_data["quarantine_dir"] == tmp_path / "quarantine"
-    # The bot has no library mount: worker-bulk removes originals of deleted held docs.
+    # The bot has no library or vault mount: worker jobs perform library and vault writes.
     assert "library_dir" not in application.bot_data
+    assert "vault_root" not in application.bot_data
     assert application.bot_data["tz"] == "Asia/Kolkata"
     assert application.bot_data["owner_id"] == OWNER
     assert application.bot_data["tz"] == "Asia/Kolkata"

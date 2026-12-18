@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import httpx
 from sqlalchemy import text
 
 from techradar.db.engine import make_engine
@@ -61,6 +60,8 @@ async def check_ollama_live(timeout_s: float = 5.0) -> list[str] | None:
     settings = get_settings()
     url = f"{settings.ollama_base_url.rstrip('/')}/api/ps"
     try:
+        import httpx
+
         async with httpx.AsyncClient(timeout=timeout_s) as client:
             resp = await client.get(url)
             if resp.status_code != 200:
