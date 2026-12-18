@@ -11,13 +11,14 @@ from sqlalchemy.ext.asyncio import (
 
 from techradar.settings import Settings, get_settings, read_secret
 
-DbRole = Literal["migrator", "app", "ro"]
+DbRole = Literal["migrator", "app", "ro", "bot"]
+_VALID_ROLES = frozenset({"migrator", "app", "ro", "bot"})
 
 
 def database_url(role: DbRole, s: Settings | None = None) -> str:
     """Return database connection URL for the given role."""
-    if role not in ("migrator", "app", "ro"):
-        raise ValueError(f"Invalid db role: {role!r}. Expected 'migrator', 'app', or 'ro'")
+    if role not in _VALID_ROLES:
+        raise ValueError(f"Invalid db role: {role!r}. Expected 'migrator', 'app', 'ro', or 'bot'")
     if s is None:
         s = get_settings()
     secret = read_secret(f"tr_{role}_password", s.secrets_dir)

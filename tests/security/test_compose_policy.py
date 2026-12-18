@@ -504,9 +504,24 @@ def test_jarvis_worker_is_isolated_to_jarvis_queue_and_subdir(compose_data):
 
 def test_secrets_example_documents_and_stubs_web_and_voice_tokens():
     readme = Path("secrets.example/README.md").read_text(encoding="utf-8")
-    for name in ("api_service_token", "voice_live_token"):
+    for name in ("api_service_token", "voice_live_token", "tr_bot_password"):
         stub = Path("secrets.example") / name
         assert stub.is_file(), stub
         content = stub.read_text(encoding="utf-8").strip()
         assert content.startswith("dev-only-not-a-secret-"), (name, content)
         assert name in readme, name
+
+
+def test_bot_uses_least_privilege_tr_bot_secret_without_blocking_postgres(compose_data):
+    # SEC-50: bot authenticates as least-privilege tr_bot (never tr_app, never broadening tr_ro),
+    # and postgres does not require tr_bot_password so `up -d postgres squid` works before setup.
+    bot = compose_data["services"]["bot"]
+    assert set(bot["secrets"]) == {"tr_bot_password", "telegram_bot_token"}
+    assert "tr_app_password" not in bot["secrets"]
+    assert "tr_ro_password" not in bot["secrets"]
+
+    pg = compose_data["services"]["postgres"]
+    assert "tr_bot_password" not in pg["secrets"]
+
+    top_secrets = compose_data["secrets"]
+    assert top_secrets["tr_bot_password"] == {"file": "./secrets/tr_bot_password"}

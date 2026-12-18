@@ -15,7 +15,7 @@ from techradar.settings import SecretError, Settings
 def test_secrets_dir(tmp_path: Path) -> Path:
     secrets_dir = tmp_path / "secrets"
     secrets_dir.mkdir(mode=0o700)
-    for role in ("migrator", "app", "ro"):
+    for role in ("migrator", "app", "ro", "bot"):
         secret_file = secrets_dir / f"tr_{role}_password"
         secret_file.write_text(f"{role}_secret_value\n")
         secret_file.chmod(0o600)
@@ -45,6 +45,9 @@ def test_database_url_for_roles(test_settings: Settings) -> None:
 
     ro_url = database_url("ro", test_settings)
     assert ro_url == "postgresql+psycopg://tr_ro:ro_secret_value@127.0.0.1:5432/techradar_test"
+
+    bot_url = database_url("bot", test_settings)
+    assert bot_url == "postgresql+psycopg://tr_bot:bot_secret_value@127.0.0.1:5432/techradar_test"
 
 
 def test_database_url_invalid_role(test_settings: Settings) -> None:

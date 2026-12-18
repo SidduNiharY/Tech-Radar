@@ -99,8 +99,15 @@ async def test_post_init_wires_the_quarantine_dependencies(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     factory = object()
-    monkeypatch.setattr(bot_main, "make_session_factory", lambda *_a, **_k: factory)
-    monkeypatch.setattr(bot_main, "read_secret", MagicMock(side_effect=OSError("no secret")))
+    roles_seen: list[str] = []
+
+    def fake_factory(role: str, *_a: object, **_k: object) -> object:
+        roles_seen.append(role)
+        return factory
+
+    secret_reader = MagicMock(side_effect=OSError("no secret"))
+    monkeypatch.setattr(bot_main, "make_session_factory", fake_factory)
+    monkeypatch.setattr(bot_main, "read_secret", secret_reader)
 
     async def idle(*_a, **_k) -> None:
         return None
@@ -113,6 +120,11 @@ async def test_post_init_wires_the_quarantine_dependencies(
     )  # fmt: skip
     monkeypatch.setattr(bot_main, "get_settings", lambda: settings)
     await bot_main.post_init(application)  # type: ignore[arg-type]
+    # SEC-50: bot must connect with least-privilege tr_bot role and tr_bot_password.
+    assert roles_seen == ["bot"]
+    secret_reader.assert_called_once_with("tr_bot_password", tmp_path)
+    proc_app = application.bot_data["procrastinate_app"]
+    assert proc_app.connector._pool_args["kwargs"]["user"] == "tr_bot"
     assert application.bot_data["session_factory"] is factory
     assert application.bot_data["quarantine_dir"] == tmp_path / "quarantine"
     # The bot has no library or vault mount: worker jobs perform library and vault writes.
