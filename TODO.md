@@ -1,6 +1,6 @@
 # TechRadar Brain: TODO
 
-**Status date:** 2026-12-06 · **Branch:** `develop` (protected integration branch; PRs from `phase/*` / `fix/*` / `security/*` merge into `develop`; `main` updates only via gate-verified PR) · **Rough progress:** backend phases 1–12 consolidated & hardened on Mac; TUF DB/gate runs and web frontend next.
+**Status date:** 2026-12-18 · **Branch:** `develop` @ `c11ef06` (protected integration branch; PRs from `phase/*` / `fix/*` / `security/*` merge into `develop`; `main` updates only via gate-verified PR) · **Rough progress:** backend phases 1–12 consolidated & hardened, TUF DB/egress/restore/simulate-2c verified at `c11ef06`; all 14 chained gates (`gate-1`..`gate-12`) wired in `Makefile`; live/internet/owner checks and web frontend next.
 
 This file is the tracker. The task details are in the phase plans under `docs/superpowers/plans/`. The brief for Antigravity is [`implementations.md`](implementations.md). Server steps are in `TODO_TUF_AND_MAC.md`; gate sign-offs are in `docs/security/gates.md`.
 
@@ -26,27 +26,32 @@ Three levels, in this order. A phase is done only when all three are "yes" and i
 
 | Phase | Basic | Wired | On TUF | Next step, and whose |
 |---|---|---|---|---|
-| 1 Foundation | yes | yes (CI parity & offline LiteLLM hardened 2026-12-06) | partly | Owner: nmap from the Mac, Telegram stage (heartbeat), `filelock` decision. Then sign gate 1. |
-| 2 Ingest | yes | partly | partly | Internet stage: real feeds, real models, `guard-eval`, red-team. |
-| 2b RAG and Ask | yes | partly | partly | Internet stage: `rag-eval` in live mode. |
-| 2c Library | yes (11 of 11) | yes (offline bugs fixed 2026-12-06) | db tests pass | Claude: `make simulate-2c`, `make gate-2c`, OCR timing on the TUF. Owner: pack URLs, bot database role. |
-| 3 Briefing and practice | yes | yes (Task 3 intake done; `briefing_job` wired to planner 2026-12-06) | db tests pass | Claude: gate 3. Owner: changedetection image, exam hosts. |
-| 4 Web app | yes (tables, schemas) | API complete (17 routers, +20 GET routes, tickets, models admin, Jarvis) | db tests pass | Owner: approve the web stack, then scaffold, screens, containers, gate 4. |
-| 5 Planner | yes | yes (`plan_for_today` & `after_briefing` wired into `briefing_job`) | db tests pass | Owner: compose mounts (`data/status` for the worker, vault for `/skill`); backup script writes `backup.json`. Claude: gate 5. |
-| 6 Voice and English | yes | English practice, voice intake and analysis job (engines behind Protocols) | db tests pass | Owner: approve faster-whisper, Kokoro, wav2vec2, LanguageTool and voice-worker images. Claude: gate 6 after that. |
-| 7 World | yes | yes (incl. Task 8 fact-checker with approval; except live fetch) | db tests pass | Owner: Wikipedia and World Bank domains, SearXNG image, a separate night worker or not. Claude: gate 7. |
-| 8 Exams | yes | yes (past papers, cutoffs, mock drop-folder + `mock_jobs`, answer-key matching) | db tests pass | Owner: exam hosts for answer-key fetching. Claude: gate 8. |
-| 9 Live voice and group | study groups, live analysis, briefs, Know yourself | yes (except `voice-live` runtime & handwritten notes) | pending TUF db run | Owner: Pipecat, `sympy`. Claude: `voice-live` runtime, handwritten notes, gate 9. |
-| 10 Models and extras | yes | registry, fit, bench, owner-confirmed switch/rollback, regression gates, `make pull-approved`, live router reload, release digest, trends | pending TUF db run | Owner: `fastmcp`, gpu-stats image, registry domains. Claude: gate 10. |
-| 11 Feedback | yes | yes (incl. regression gates in model switch) | db tests pass | Claude: edits (Task 3), liked examples. Owner: `fsrs` optimizer. |
-| 12 Jarvis | yes (tables, router, permissions, voice tickets, `jarvis` queue/routes, 24h memory, greeting) | backend wired (main API + worker `jarvis` queue) | pending TUF db run | Owner: `onnxruntime-web` (Mac wake word), Pipecat (`voice-live` GPU lease/barge-in). Claude: voice red-team & gate 12. |
+| 1 Foundation | yes | yes (PR #2/#3/#4 hardened) | db/egress/restore pass (`c11ef06`) | Owner: nmap from the Mac, Telegram stage (heartbeat), text-mode boot decision. Then sign gate 1. |
+| 2 Ingest | yes | partly | db pass (`c11ef06`) | Internet stage: real feeds, real models, `guard-eval`, red-team. |
+| 2b RAG and Ask | yes | partly | db pass (`c11ef06`) | Internet stage: `rag-eval` in live mode. |
+| 2c Library | yes (11 of 11) | yes (offline bugs fixed 2026-12-06) | db & `simulate-2c` pass (47/47, 56.7s–66s `<120s`) | Owner: pack URLs, bot database role, real book & video. Internet stage: Telegram, real models, packs. |
+| 3 Briefing and practice | yes | yes (Task 3 intake done; `briefing_job` wired to planner 2026-12-06) | db pass (`c11ef06`) | Owner: 50-MCQ check, changedetection image, exam hosts. Then sign gate 3. |
+| 4 Web app | yes (tables, schemas) | API complete (17 routers, +20 GET routes, tickets, models admin, Jarvis) | db pass (`c11ef06`) | Owner: approve the web stack, then scaffold, screens, containers, Playwright/ZAP/axe, gate 4. |
+| 5 Planner | yes | yes (`plan_for_today` & `after_briefing` wired; `backup.sh` writes `0600` `backup.json` `b883c26`) | db & restore pass (95 tables) | Live +90 revisions / 30h catch-up soak test, nmap LAN check, gate 5. |
+| 6 Voice and English | yes | English practice, voice intake and analysis job (engines behind Protocols) | db pass (`c11ef06`) | Owner: approve faster-whisper, Kokoro, wav2vec2, LanguageTool and voice-worker images. Live evals & gate 6 after that. |
+| 7 World | yes | yes (incl. Task 8 fact-checker with approval; except live fetch) | db pass (`c11ef06`) | Owner: Wikipedia and World Bank domains, SearXNG image, a separate night worker or not. Live SearXNG & gate 7. |
+| 8 Exams | yes | yes (past papers, cutoffs, mock drop-folder + `mock_jobs`, answer-key matching) | db pass (`c11ef06`) | Owner: exam hosts for answer-key fetching. Sandbox runtime test & gate 8. |
+| 9 Live voice and group | study groups, live analysis, briefs, Know yourself | yes (except `voice-live` runtime & handwritten notes) | db pass (`c11ef06`) | Owner: Pipecat, `sympy`, `nmap -sU` on LAN. Claude: `voice-live` runtime, handwritten notes, gate 9. |
+| 10 Models and extras | yes | registry, fit, bench, owner-confirmed switch/rollback, regression gates, `make pull-approved`, live router reload, release digest, trends | db pass (`c11ef06`) | Owner: `fastmcp`, gpu-stats image, registry domains. Live MCP/pull checks & gate 10. |
+| 11 Feedback | yes | yes (incl. regression gates in model switch) | db pass (`c11ef06`) | Claude: edits (Task 3), liked examples. Owner: `fsrs` optimizer. Live checks & gate 11. |
+| 12 Jarvis | yes (tables, router, permissions, voice tickets, `jarvis` queue/routes, 24h memory, greeting) | backend wired (`SEC-50` `jarvis_turns` revoke `9bfe333`; `SEC-56` ticket TTL fix `6c1d868`) | db pass (`c11ef06`) | Owner: `onnxruntime-web` (Mac wake word), Pipecat (`voice-live` GPU lease/barge-in), 68-control sign-off. Claude: voice red-team & gate 12. |
 
 "Old code" means the modules from the first Antigravity run. They sit under other names and keep data in memory instead of the database, so nothing can call them. `implementations.md` section 6 says what replaces each one.
 
-Migrations today: `0001` through `0015_mock_jobs` (16 migration files: `0001`–`0004`, `0004b`, `0005`–`0015_mock_jobs`, single linear Alembic head `0015_mock_jobs`).
+Migrations today: `0001` through `0016_reconcile_wave3_schema` (17 migration files: `0001`–`0004`, `0004b`, `0005`–`0016_reconcile_wave3_schema`, single linear Alembic head `0016_reconcile_wave3_schema`).
 
-## 3. State of the tree (2026-12-06)
+## 3. State of the tree (2026-12-18, `develop` @ `c11ef06`)
 
+- **PR #2 (`e8b7310`):** upgraded `filelock` 4.3.3, `lxml-html-clean` 0.4.7, `litellm` 1.112.2 (`0` OSV CVEs).
+- **PR #3 (`77f2c86`, `security/stage1-hardening`):** closed `SEC-56` voice ticket TTL extension/resurrection (`6c1d868`), enforced `SEC-26` silent callback owner checks + fail-closed outbox (`33fe53e`), scoped Falco no-network rule to IP sockets & aligned `clamdscan`/`root_start` lists (`ef8290b`), scanned all 6 repo images and fail-closed `phase1.sh`/`phase2.sh` simulations (`c38a39f`), lazy-imported `telegram` in outbox (`5ce1b42`).
+- **PR #4 (`c11ef06`, `security/stage1-tuf-fixes`):** added idempotent `0016_reconcile_wave3_schema` reconciling wave-3 schema & closing `SEC-50` `jarvis_turns` privilege leak (`9bfe333`), scoped Falco write-outside-tmpfs rule to file/dir fds (`ca2a8eb`), disabled Squid ICMP pinger helper (`b406899`), enforced `0600` atomic `backup.sh` dumps + `backup.json` + read-only compose mounts (`b883c26`), pinned Debian 12/13 apt security upgrades & `pgaudit` 18.1 (`479b566`).
+- **Verified on TUF `jarvis` (`c11ef06`):** `make test-db` **500/500 passed (0 failed)**, `restore_test.sh` **RESTORE OK (95 tables match)**, `make test-egress` **8/8 passed**, `make simulate-2c` **47/47 passed** (300-page PDF parts parsed in 56.7s–66s, `<120s`), `0` `0.0.0.0` host/Docker listeners.
+- **Gates wired (2026-12-18):** all 14 chained gates (`gate-1`..`gate-12`) plus portable `gate-N-mac` targets defined in `Makefile` and locked in `tests/security/test_gates.py` and `tests/security/test_gate_definitions.py`. Every gate row in `docs/security/gates.md` remains `NOT PASSED` / unsigned until live, internet, and owner checks finish.
 - Wave 1 (2026-11-24): Phases 2c, 3, 4 (API), 5, 7, 8 wired. Wave 2 (2026-11-26): Phases 6, 10, 11, 12 (read side) and the intake doors (Telegram links, PDFs, pasted text, voice notes; library-folder past papers, cutoffs, weightage; mock screenshots). Opus did security, Sonnet the wiring; rules in `docs/superpowers/plans/2026-11-22-phases3-12-wiring-order.md`.
 - Wave 3 & Stage 0 consolidation and hardening (2026-12-06, `fix/b5-real-gates`):
   - Merged `integrate/wave3` (Phase 7 Task 8 fact-checker with owner approval, Phase 9 study groups / live session analysis / interview briefs / "Know yourself" night job, mock scorecards moved to drop folder + `0015_mock_jobs` worker job, +20 read-only GET API routes).
@@ -257,7 +262,7 @@ One row per plan task. **Basic** is Antigravity's column, **Wired** is Claude's.
 - [ ] Tailscale SSH asks for a browser check again from time to time. Approve the link when Claude shows it.
 - [ ] Phase 2c: check each starter-pack URL in a browser, then add it; set up the Library folder in Syncthing; on the TUF `mkdir` and `chown 1000:1000` for `data/library-inbox`, `data/library-packs`, `data/library`.
 - [ ] Phase 2c: say whether Claude may run the "restart `worker-bulk` after 3 parts" check against the real stack.
-- [ ] Gate 1 leftovers: nmap from the Mac, `filelock` decision, text-mode boot decision.
+- [ ] Gate 1 leftovers: nmap from the Mac, text-mode boot decision (`filelock` OSV resolved by PR #2 `e8b7310`).
 - [ ] Dependencies the later phases need and that are **not approved** yet (`infra/policy/approved_deps.yaml`). Nothing that needs them can be finished until you decide:
   - Phase 3: `fsrs` (py-fsrs), `spacy`, `wordfreq`, the `en_core_web_sm` model wheel.
   - Phase 4: the web stack the plan names (Next.js 16, Tailwind v4, shadcn/ui, AI SDK, Streamdown, Playwright, axe). Today the web folder has Next.js 14 with loose versions and no lock file.
