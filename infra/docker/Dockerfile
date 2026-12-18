@@ -81,7 +81,8 @@ COPY --from=fetcher-build /app /app
 CMD ["python", "-m", "techradar.fetcher.main"]
 
 FROM runtime AS parser
-# ffmpeg/ffprobe for the media checks (owner approval 2026-11-13), pinned.
+# ffmpeg/ffprobe for media checks (approved 2026-11-13) and libmagic for
+# python-magic MIME checks (approved 2026-12-19), pinned to Debian 13 versions.
 USER 0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -91,6 +92,8 @@ RUN apt-get update \
         libk5crypto3=1.21.3-5+deb13u2 \
         libkrb5-3=1.21.3-5+deb13u2 \
         libkrb5support0=1.21.3-5+deb13u2 \
+        libmagic-mgc=1:5.46-5 \
+        libmagic1t64=1:5.46-5 \
     && rm -rf /var/lib/apt/lists/*
 USER 1000:1000
 COPY --from=parser-build /app /app

@@ -6,6 +6,7 @@ SEC: SEC-26, SEC-37, SEC-39, SEC-41.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -200,7 +201,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if routed.action == "status":
         status = await collect_status(
-            check_db=check_db_live,
+            check_db=functools.partial(check_db_live, "bot"),
             check_ollama=check_ollama_live,
             check_disk=check_disk_live,
         )
@@ -372,7 +373,7 @@ async def outbox_worker(
 async def post_init(application: Application) -> None:
     """Initialize bot dependencies and launch outbox background loop."""
     settings = get_settings()
-    session_factory = make_session_factory("app", settings)
+    session_factory = make_session_factory("bot", settings)
     application.bot_data["owner_id"] = settings.telegram_owner_chat_id
     application.bot_data["tz"] = settings.tz  # Phase 3: "today" for quiz answers is local
     # /quarantine and its buttons (bot/callbacks.py). No release gate: the bot never runs
@@ -394,7 +395,7 @@ async def post_init(application: Application) -> None:
         from procrastinate import App, PsycopgConnector
 
         try:
-            pw = read_secret("tr_app_password", settings.secrets_dir)
+            pw = read_secret("tr_bot_password", settings.secrets_dir)
         except Exception:
             pw = ""
 
@@ -403,7 +404,7 @@ async def post_init(application: Application) -> None:
                 "host": settings.db_host,
                 "port": settings.db_port,
                 "dbname": settings.db_name,
-                "user": "tr_app",
+                "user": "tr_bot",
                 "password": pw,
             }
         )

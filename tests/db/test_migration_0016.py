@@ -16,9 +16,9 @@ def _script_dir() -> ScriptDirectory:
     return ScriptDirectory.from_config(cfg)
 
 
-def test_single_linear_head_is_0016() -> None:
+def test_migration_0016_is_in_single_linear_chain() -> None:
     scripts = _script_dir()
-    assert scripts.get_heads() == ["0016_reconcile_wave3_schema"]
+    assert len(scripts.get_heads()) == 1
     rev = scripts.get_revision("0016_reconcile_wave3_schema")
     assert rev is not None
     assert rev.down_revision == "0015_mock_jobs"

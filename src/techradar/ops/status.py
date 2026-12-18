@@ -7,7 +7,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from techradar.db.engine import make_engine
+from techradar.db.engine import DbRole, make_engine
 from techradar.settings import get_settings
 
 
@@ -44,15 +44,19 @@ async def collect_status(
     )
 
 
-async def check_db_live() -> bool:
-    """Probe PostgreSQL with a simple SELECT 1."""
+async def check_db_live(role: DbRole = "ro") -> bool:
+    """Probe PostgreSQL with a simple SELECT 1 using the given role."""
+    engine = None
     try:
-        engine = make_engine("reader")
+        engine = make_engine(role)
         async with engine.connect() as conn:
             result = await conn.execute(text("SELECT 1"))
             return result.scalar() == 1
     except Exception:
         return False
+    finally:
+        if engine is not None:
+            await engine.dispose()
 
 
 async def check_ollama_live(timeout_s: float = 5.0) -> list[str] | None:

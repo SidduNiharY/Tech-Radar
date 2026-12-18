@@ -75,6 +75,7 @@ def test_runtime_stage_pins_debian_security_fixes():
 
 def test_parser_stage_pins_ffmpeg_and_krb5_security_fixes():
     parser = stages()["parser"]
+    runtime = stages()["runtime"]
     for pin in (
         "ffmpeg=7:7.1.6-0+deb13u1",
         "libdbus-1-3=1.16.6-0+deb13u1",
@@ -82,8 +83,12 @@ def test_parser_stage_pins_ffmpeg_and_krb5_security_fixes():
         "libk5crypto3=1.21.3-5+deb13u2",
         "libkrb5-3=1.21.3-5+deb13u2",
         "libkrb5support0=1.21.3-5+deb13u2",
+        "libmagic-mgc=1:5.46-5",
+        "libmagic1t64=1:5.46-5",
     ):
         assert pin in parser, pin
+    assert "libmagic1t64" not in runtime
+    assert "libmagic-mgc" not in runtime
 
 
 def test_uv_downloads_are_cached_between_builds():

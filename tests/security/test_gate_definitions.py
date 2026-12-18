@@ -311,6 +311,19 @@ def test_security_images_scans_all_six_repo_images():
         assert img in out, img
 
 
+def test_security_images_uses_local_trivy_tmp_and_cleans_up():
+    out = dry_run("security-images")
+    expected_tmp = f"{ROOT}/.trivy-tmp"
+    assert f'mkdir -p "{expected_tmp}"' in out
+    assert f'TMPDIR="{expected_tmp}" trivy image' in out
+    assert f"trap 'rm -rf \"{expected_tmp}\"' EXIT" in out
+
+    gitignore_lines = {
+        ln.strip() for ln in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    }
+    assert ".trivy-tmp/" in gitignore_lines
+
+
 def test_gate1_mac_runs_only_portable_checks():
     # gate-1-mac runs anywhere; it must not stand in for gate-1, which needs
     # the server (db, egress, images, host checks, simulated attacks).

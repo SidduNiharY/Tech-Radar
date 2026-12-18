@@ -25,7 +25,9 @@ def names(extra: str) -> set[str]:
 
 
 def test_parser_extra_has_what_the_gateway_imports():
-    assert "tldextract" in names("parser")
+    parser = names("parser")
+    assert {"tldextract", "onnxruntime", "python-magic", "yara-x"} <= parser
+    assert "yara-python" not in parser
 
 
 def test_worker_extra_has_what_the_outbox_imports():

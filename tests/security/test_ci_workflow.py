@@ -141,7 +141,7 @@ def test_ci_runs_all_makefile_security_scanners_and_policy_checks() -> None:
     required_commands = [
         "gitleaks git --redact --no-banner .",
         "trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml .",
-        "hadolint infra/docker/Dockerfile infra/postgres/Dockerfile",
+        "hadolint infra/docker/Dockerfile infra/postgres/Dockerfile apps/web/Dockerfile",
         "osv-scanner scan source -L uv.lock",
         "shellcheck",
         "scripts/check_deps.py",
@@ -150,6 +150,11 @@ def test_ci_runs_all_makefile_security_scanners_and_policy_checks() -> None:
     ]
     for cmd in required_commands:
         assert cmd in all_runs, f"CI missing required security/policy command: {cmd!r}"
+
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "hadolint infra/docker/Dockerfile infra/postgres/Dockerfile apps/web/Dockerfile" in (
+        makefile
+    )
 
 
 def test_ci_never_suppresses_security_failures() -> None:

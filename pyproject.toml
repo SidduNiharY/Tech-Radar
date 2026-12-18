@@ -38,6 +38,10 @@ parser = [
     "defusedxml",
     "rapidocr",
     "oletools",
+    # Stage 2.5 (approved 2026-12-19): offline RapidOCR backend + real libmagic/YARA-X gateway checks.
+    "onnxruntime",
+    "python-magic",
+    "yara-x",
 ]
 worker = [
     "litellm>=1.106",

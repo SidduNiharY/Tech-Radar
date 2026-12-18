@@ -1,7 +1,11 @@
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
+
 import pytest
 
 from techradar.bot.render import render_status
-from techradar.ops.status import collect_status
+from techradar.ops import status as ops_status
+from techradar.ops.status import check_db_live, collect_status
 
 
 @pytest.mark.asyncio
@@ -42,3 +46,33 @@ async def test_status_all_ok():
     assert s.ollama_ok
     assert s.loaded_models == ["qwen3.5:4b", "llama3.2:3b"]
     assert s.disk_free_pct == 85.6
+
+
+@pytest.mark.asyncio
+async def test_check_db_live_uses_requested_role_and_disposes_engine(monkeypatch):
+    roles: list[str] = []
+    disposed = AsyncMock()
+
+    class _FakeResult:
+        def scalar(self) -> int:
+            return 1
+
+    class _FakeConn:
+        async def execute(self, _stmt):
+            return _FakeResult()
+
+    class _FakeEngine:
+        @asynccontextmanager
+        async def connect(self):
+            yield _FakeConn()
+
+        dispose = disposed
+
+    def fake_make_engine(role: str):
+        roles.append(role)
+        return _FakeEngine()
+
+    monkeypatch.setattr(ops_status, "make_engine", fake_make_engine)
+    assert await check_db_live("bot") is True
+    assert roles == ["bot"]
+    disposed.assert_awaited_once()

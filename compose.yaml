@@ -43,6 +43,8 @@ services:
       # PostgreSQL 18 images keep data in a version subfolder under /var/lib/postgresql.
       - pgdata:/var/lib/postgresql
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    # tr_bot_password is intentionally omitted here so `docker compose up -d postgres squid`
+    # never fails before secrets/tr_bot_password is provisioned (see secrets.example/README.md).
     secrets:
       - pg_superuser_password
       - tr_migrator_password
@@ -117,8 +119,9 @@ services:
       # outbox_worker reads generated spoken replies from voice/out (ro).
       - ./data/voice/in:/data/voice/in
       - ./data/voice/out:/data/voice/out:ro
+    # SEC-50: bot connects as least-privilege tr_bot (never tr_app, never broadening tr_ro).
     secrets:
-      - tr_ro_password
+      - tr_bot_password
       - telegram_bot_token
     environment:
       TR_SECRETS_DIR: /run/secrets
@@ -227,6 +230,8 @@ services:
       - ./data/raw:/data/raw
       - ./data/parse-jobs:/data/parse-jobs
       - ./data/vault:/data/vault
+      # Feedback snapshots written by vault_edits_job on read-only root (rw).
+      - ./data/generated-snapshots:/data/generated-snapshots
       - ./data/library-inbox:/data/library-inbox
       - ./data/library-packs:/data/library-packs
       # Phase 4 Task 6c (SEC-57, D48): web library uploads dropped by api for worker intake.
@@ -720,6 +725,8 @@ secrets:
     file: ./secrets/tr_app_password
   tr_ro_password:
     file: ./secrets/tr_ro_password
+  tr_bot_password:
+    file: ./secrets/tr_bot_password
   telegram_bot_token:
     file: ./secrets/telegram_bot_token
   api_service_token:

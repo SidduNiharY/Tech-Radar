@@ -96,6 +96,16 @@ python:
   rapidocr:
     why: OCR for scanned pages and pixel rebuild; already locked via Docling
     approved: "2026-11-13"
+  # Stage 2.5, owner decisions 2026-12-19 (SEC-52): sandboxed parser runtime & Intake Gateway.
+  onnxruntime:
+    why: Offline ONNX inference runtime for baked-in RapidOCR models in the no-network parser sandbox (SEC-06, SEC-23)
+    approved: "2026-12-19"
+  python-magic:
+    why: libmagic content-sniffing bindings for Intake Gateway MIME verification in the parser sandbox (SEC-06, SEC-44)
+    approved: "2026-12-19"
+  yara-x:
+    why: VirusTotal Rust YARA-X engine (cp39-abi3 wheels, memory-safe) for compiled rule scanning of raw untrusted uploads in the Intake Gateway parser sandbox (SEC-06)
+    approved: "2026-12-19"
 
 npm:
   next:
