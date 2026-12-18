@@ -4,8 +4,6 @@ import os
 from collections.abc import Sequence
 from typing import Any
 
-import httpx
-
 from techradar.llm.client import Completer, Embedder
 from techradar.llm.roles import Role, RoleModel
 
@@ -68,6 +66,8 @@ class LiteLLMCompleter(Completer):
         if role_model is None:
             raise ValueError(f"Role {role} not configured")
 
+        import httpx
+
         async with httpx.AsyncClient(timeout=timeout_s) as client:
             resp = await client.post(
                 f"{self.ollama_base_url}/api/chat",
@@ -113,6 +113,8 @@ class LiteLLMEmbedder(Embedder):
             ]
 
         # Direct Ollama API fallback when litellm is not installed
+        import httpx
+
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
                 f"{self.ollama_base_url}/api/embed",
