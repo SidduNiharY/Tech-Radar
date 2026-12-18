@@ -130,10 +130,9 @@ export interface ChapterOut {
 }
 
 export interface UploadResponse {
-  filename?: string;
-  name?: string;
-  size_bytes?: number;
-  queued?: boolean;
+  name: string;
+  size_bytes: number;
+  queued: boolean;
 }
 
 export interface MarkReadResponse {
@@ -556,16 +555,41 @@ export interface UserSettings {
   weekly_targets_min: Record<string, number>;
 }
 
+export type FeedbackTargetKind =
+  | "digest_item"
+  | "answer"
+  | "summary"
+  | "chapter_summary"
+  | "card"
+  | "mcq"
+  | "voice";
+
+export type FeedbackSignal =
+  | "up"
+  | "down"
+  | "wrong"
+  | "wrong_source"
+  | "too_long"
+  | "too_shallow"
+  | "not_relevant"
+  | "more_like_this"
+  | "too_easy"
+  | "too_hard"
+  | "off_syllabus"
+  | "bad_card"
+  | "wrong_key"
+  | "not_a_mistake"
+  | "simpler"
+  | "give_example";
+
 export interface FeedbackRequest {
-  target_kind: string;
-  target_id: string | number;
-  value: string;
-  reason?: string;
+  kind: FeedbackTargetKind;
+  target_id: number;
+  signal: FeedbackSignal;
 }
 
 export interface FeedbackResponse {
-  status: string;
-  recorded: boolean;
+  result: "recorded" | "duplicate" | "ignored" | "rate_limited";
 }
 
 // --- Security ---

@@ -504,7 +504,7 @@ export function Streamdown({
       {isStreaming && (
         <span
           aria-hidden="true"
-          className="ml-1 inline-block h-4 w-2 animate-pulse rounded-xs bg-emerald-400 align-middle"
+          className="ml-1 inline-block h-4 w-2 animate-pulse rounded-sm bg-emerald-400 align-middle"
         />
       )}
     </div>
