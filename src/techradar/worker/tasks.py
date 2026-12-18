@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as day_time
 from pathlib import Path
 from typing import Any
@@ -97,6 +97,7 @@ from techradar.rag.rerank import CrossEncoderReranker
 from techradar.rag.retrieve import RagDeps, retrieve
 from techradar.security.urls import load_allowlist
 from techradar.settings import Settings, get_settings
+from techradar.vault.frontmatter import SKILL_STATUSES, set_skill_status
 from techradar.voice.engines import NOT_SET_UP_TEXT as VOICE_UNAVAILABLE_REPLY
 from techradar.voice.engines import EnginesNotApproved, load_engines
 from techradar.voice.practice_time import run_english_reminder
@@ -129,6 +130,7 @@ from techradar.worker.names import (
     REFLECTION_SAVE,
     SAVE_CHECK,
     SAVE_TAKE,
+    SET_SKILL_STATUS,
     VOICE_QUEUE,
 )
 from techradar.world.econ import collect_official, load_official_domains
@@ -684,6 +686,49 @@ async def health_job(timestamp: int | None = None) -> None:  # periodic: gets ti
             backup_status=read_backup_status(settings.data_dir / "status" / "backup.json"),
         )
         await session.commit()
+
+
+@app.task(queue="io", name=SET_SKILL_STATUS)
+@alert_on_failure("set_skill_status_job")
+async def set_skill_status_job(
+    name: str,
+    status: str,
+    today_iso: str | None = None,
+) -> str:
+    """Update a skill page's YAML frontmatter in the vault and report via outbox.
+
+    Deferred from the Telegram `/skill` command so the internet-adjacent `bot`
+    container never needs `data/vault` mounted (SEC-26).
+    """
+    settings = _get_settings()
+    cleaned_name = name.strip()[:80]
+    norm_status = status.strip().lower()
+    if not cleaned_name:
+        reply = "Use /skill <name> <status>, with status not_started, learning or built."
+    elif norm_status not in SKILL_STATUSES:
+        reply = "Status must be not_started, learning or built."
+    else:
+        try:
+            today = date.fromisoformat(today_iso) if today_iso else local_date(datetime.now(UTC))
+        except ValueError:
+            today = local_date(datetime.now(UTC))
+        vault_root = settings.data_dir / "vault"
+        skills_dir = vault_root / "skills"
+        if vault_root.is_symlink() or skills_dir.is_symlink():
+            reply = f"No skill page called {cleaned_name}."
+        else:
+            reply = await set_skill_status(vault_root, cleaned_name, norm_status, today)
+
+    session_factory = make_session_factory("app", settings)
+    async with session_factory() as session:
+        await enqueue_message(
+            session,
+            chat_id=settings.telegram_owner_chat_id,
+            text=reply,
+            purpose="skill_update",
+        )
+        await session.commit()
+    return reply
 
 
 # --- Phase 8: exams ---------------------------------------------------------------

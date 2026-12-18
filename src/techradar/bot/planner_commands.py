@@ -7,17 +7,18 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from techradar.planner.checkin import record_checkin
 from techradar.planner.sessions import local_date, stop_reply, study_reply
-from techradar.vault.frontmatter import set_skill_status
+from techradar.worker.names import SET_SKILL_STATUS
 
 logger = logging.getLogger(__name__)
 
 NOT_AVAILABLE = "Not available yet."
+SKILL_STATUSES: tuple[str, ...] = ("not_started", "learning", "built")
 SKILL_USAGE = "Use /skill <name> <status>, with status not_started, learning or built."
+INVALID_SKILL_STATUS = "Status must be not_started, learning or built."
 CHECKIN_FIELDS = ("sleep", "energy", "mood")
 
 
@@ -39,10 +40,18 @@ async def handle_planner_command(
         parsed = split_skill_arg(arg)
         if parsed is None:
             return SKILL_USAGE
-        vault_root = bot_data.get("vault_root")
-        if vault_root is None:
+        name, status = parsed
+        if status not in SKILL_STATUSES:
+            return INVALID_SKILL_STATUS
+        proc_app = bot_data.get("procrastinate_app")
+        if proc_app is None:
             return NOT_AVAILABLE
-        return await set_skill_status(Path(vault_root), parsed[0], parsed[1], local_date(now))
+        await proc_app.configure_task(name=SET_SKILL_STATUS).defer_async(
+            name=name,
+            status=status,
+            today_iso=local_date(now).isoformat(),
+        )
+        return f"Updating {name}: {status}."
 
     session_factory = bot_data.get("session_factory")
     if session_factory is None:

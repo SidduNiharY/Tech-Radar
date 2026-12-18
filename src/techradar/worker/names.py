@@ -16,6 +16,10 @@ OWNER_FILE = "owner_file"
 # Phase 8 Task 5: a `mock` scorecard the bot saved in data/telegram-in/mock
 OWNER_MOCK = "owner_mock"
 
+# --- Phase 5 ---
+# `/skill` vault frontmatter updates deferred from bot so `bot` never mounts `data/vault`
+SET_SKILL_STATUS = "set_skill_status_job"
+
 # The queue of every night-window job (Phase 7 Task 1). One worker serves it with concurrency 1,
 # so two heavy night jobs never share the GPU.
 NIGHT_QUEUE = "night"

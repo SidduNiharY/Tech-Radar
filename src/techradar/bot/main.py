@@ -381,8 +381,7 @@ async def post_init(application: Application) -> None:
     # The bot mounts only data/quarantine (rw, to delete held copies); worker-bulk deletes
     # the originals of deleted held library docs, so the bot never writes the library.
     application.bot_data["quarantine_dir"] = settings.data_dir / "quarantine"
-    # --- Phase 5 --- (/skill edits skills/<name>.md; the vault must be writable in `bot`)
-    application.bot_data["vault_root"] = settings.data_dir / "vault"
+    # --- Phase 5 --- (`/skill` defers to worker `io`; bot never mounts `data/vault`)
     application.bot_data["tz"] = settings.tz  # Phase 8: the day a drill question belongs to
     # --- Phase 3 Task 3: the bot's private drop folder for owner PDFs and pasted notes. The
     # worker's owner_file job moves them into raw/; the bot never mounts raw/ or parse-jobs/.
