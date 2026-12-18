@@ -1,7 +1,9 @@
 /**
- * Token streaming parser and typewriter stream controller for /v1/ask.
- * Spec: 02 §5.14, 05 §3, SEC-28.
+ * Ask polling (up to 120 s) and SSE stream parser for `/api/ask`.
+ * Spec: Phase 4 Task 4, SEC-28.
  */
+
+import type { AnswerStatus } from "./api/types";
 
 export type StreamStage =
   | "idle"
@@ -56,16 +58,18 @@ export interface UIPart {
 export interface AnswerPayload {
   text: string;
   citations?: Array<{
+    n?: number;
     title?: string;
     source_title?: string;
     doc_path?: string;
     filename?: string;
+    heading?: string;
     source_id?: string;
     source_url?: string;
     page_number?: number;
     timestamp_s?: number;
     excerpt?: string;
-    verified?: boolean;
+    verified?: boolean | null;
     score?: number;
   }>;
   status?: string;
@@ -75,8 +79,67 @@ export interface AnswerPayload {
   answerId?: number;
 }
 
+export const ASK_POLL_INTERVAL_MS = 1_000;
+export const ASK_POLL_TIMEOUT_MS = 120_000;
+
+export interface PollAnswerOptions {
+  intervalMs?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onPending?: (elapsedMs: number) => void;
+}
+
+export type PollAnswerResult =
+  | { timedOut: false; status: AnswerStatus }
+  | { timedOut: true; status: null };
+
 /**
- * Split text into evenly sized chunks for streaming simulation.
+ * Polls `/v1/answers/{id}` until it transitions out of `"pending"` or hits `timeoutMs` (default 120 s).
+ * Guarantees slow model answers (e.g., 60 s) do not time out prematurely.
+ */
+export async function pollAnswer(
+  fetchStatus: () => Promise<AnswerStatus>,
+  options: PollAnswerOptions = {}
+): Promise<PollAnswerResult> {
+  const intervalMs = options.intervalMs ?? ASK_POLL_INTERVAL_MS;
+  const timeoutMs = options.timeoutMs ?? ASK_POLL_TIMEOUT_MS;
+  const startMs = Date.now();
+
+  while (true) {
+    if (options.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    const res = await fetchStatus();
+    if (res.status !== "pending") {
+      return { timedOut: false, status: res };
+    }
+
+    const elapsed = Date.now() - startMs;
+    if (elapsed >= timeoutMs) {
+      return { timedOut: true, status: null };
+    }
+
+    options.onPending?.(elapsed);
+
+    const remaining = timeoutMs - elapsed;
+    const waitMs = Math.min(intervalMs, remaining);
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      const timer = setTimeout(() => {
+        options.signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, waitMs);
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+}
+
+/**
+ * Split text into evenly sized chunks for SSE streaming.
  */
 export function chunkText(s: string, size = 24): string[] {
   if (!s || size <= 0) return [];
@@ -94,13 +157,11 @@ export function chunkText(s: string, size = 24): string[] {
 export function answerToParts(a: AnswerPayload): UIPart[] {
   const parts: UIPart[] = [];
 
-  // 1. data-status part
   parts.push({
     type: "data-status",
     value: a.status || "answered",
   });
 
-  // 2. text parts
   const textChunks = chunkText(a.text);
   for (const chunk of textChunks) {
     parts.push({
@@ -109,20 +170,21 @@ export function answerToParts(a: AnswerPayload): UIPart[] {
     });
   }
 
-  // 3. source-document parts (never emit URLs per SEC-28)
   if (Array.isArray(a.citations)) {
     for (const c of a.citations) {
       const title = c.title || c.source_title || "Untitled Document";
-      const filename = c.doc_path || c.filename || (c.source_id ? `doc_${c.source_id}.md` : "source.md");
+      const filename =
+        c.doc_path ||
+        c.filename ||
+        (c.source_id ? `doc_${c.source_id}.md` : "source.md");
       parts.push({
         type: "source-document",
-        title: title.replace(/https?:\/\/[^\s]+/g, "[internal-doc]"),
-        filename: filename.replace(/https?:\/\/[^\s]+/g, "document.md"),
+        title: title.replace(/https?:\/\/[^\s]+/gi, "[internal-doc]"),
+        filename: filename.replace(/https?:\/\/[^\s]+/gi, "document.md"),
       });
     }
   }
 
-  // 4. data-meta part
   const usedUnverified = Boolean(a.used_unverified ?? a.usedUnverified ?? false);
   const answerId = a.answer_id ?? a.answerId;
   parts.push({
@@ -170,11 +232,9 @@ export function extractCitationsFromText(
       const num = parseInt(id.slice(1), 10);
       results.push({
         id,
-        number: isNaN(num) ? 1 : num,
-        source_title: `Grounded Source [${id}]`,
-        doc_path: `vault/notes/source_${id}.md`,
-        verified: true,
-        excerpt: `Verified excerpt corresponding to citation marker [${id}].`,
+        number: Number.isNaN(num) ? 1 : num,
+        source_title: `Citation [${id}]`,
+        verified: undefined,
       });
     }
   }
@@ -183,23 +243,23 @@ export function extractCitationsFromText(
 }
 
 /**
- * Format stage message for cyber-academic telemetry status.
+ * Format stage message for Ask status indicator.
  */
 export function getStageDescription(stage: StreamStage): string {
   switch (stage) {
     case "retrieving":
-      return "Retrieving relevant notes from Knowledge Vault (Dense + BM25)...";
+      return "Searching your vault notes...";
     case "reranking":
-      return "Scoring candidate passages with BGE Reranker v2...";
+      return "Ranking candidate passages...";
     case "answering":
-      return "Synthesizing grounded response with citation verification...";
+      return "Writing grounded answer...";
     case "completed":
-      return "Answer verified and grounded against source notes.";
+      return "Answer complete.";
     case "error":
-      return "Streaming pipeline error.";
+      return "Request failed.";
     case "idle":
     default:
-      return "Ready for query input.";
+      return "Ready.";
   }
 }
 
@@ -210,7 +270,7 @@ export interface StreamCallbacks {
 }
 
 /**
- * Parse an incoming SSE or NDJSON stream from /v1/ask or /api/chat.
+ * Parse an incoming SSE stream from `/api/ask`.
  */
 export async function parseAskStream(
   streamSource: ReadableStream<Uint8Array> | Response,
@@ -232,7 +292,7 @@ export async function parseAskStream(
   };
 
   const notify = () => {
-    callbacks?.onUpdate?.({ ...state });
+    callbacks?.onUpdate?.({ ...state, citations: [...state.citations] });
   };
 
   notify();
@@ -251,121 +311,101 @@ export async function parseAskStream(
 
       for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed) continue;
+        if (!trimmed || trimmed.startsWith(":")) continue;
 
         let payloadText = trimmed;
-        if (payloadText.startsWith("data: ")) {
-          payloadText = payloadText.slice(6).trim();
+        if (payloadText.startsWith("data:")) {
+          payloadText = payloadText.slice(5).trim();
         }
+        if (!payloadText) continue;
 
         if (payloadText === "[DONE]") {
-          state.stage = "completed";
-          state.statusMessage = getStageDescription("completed");
-          notify();
-          callbacks?.onStageChange?.(state.stage);
+          if (state.stage !== "error") {
+            state.stage = "completed";
+            state.statusMessage = getStageDescription("completed");
+            notify();
+            callbacks?.onStageChange?.("completed");
+          }
           continue;
         }
 
-        try {
-          const parsed = JSON.parse(payloadText);
+        const parsed = JSON.parse(payloadText) as Record<string, unknown>;
 
-          // Handle stage / status updates
-          if (parsed.type === "stage" || parsed.type === "status" || parsed.stage) {
-            const rawStage = parsed.stage || parsed.status;
-            if (
-              rawStage === "retrieving" ||
-              rawStage === "reranking" ||
-              rawStage === "answering" ||
-              rawStage === "completed"
-            ) {
-              state.stage = rawStage as StreamStage;
-              state.statusMessage = parsed.message || getStageDescription(state.stage);
-              notify();
-              callbacks?.onStageChange?.(state.stage);
-            }
+        if (parsed.type === "error") {
+          state.stage = "error";
+          state.error =
+            typeof parsed.error === "string"
+              ? parsed.error
+              : "Ask pipeline failed";
+          state.statusMessage = state.error;
+          notify();
+          callbacks?.onStageChange?.("error");
+          continue;
+        }
+
+        if (parsed.type === "stage" || parsed.type === "status") {
+          const rawStage = String(parsed.stage ?? parsed.status ?? "");
+          if (
+            rawStage === "retrieving" ||
+            rawStage === "reranking" ||
+            rawStage === "answering" ||
+            rawStage === "completed"
+          ) {
+            state.stage = rawStage;
+            state.statusMessage =
+              typeof parsed.message === "string"
+                ? parsed.message
+                : getStageDescription(rawStage);
+            notify();
+            callbacks?.onStageChange?.(rawStage);
           }
+        }
 
-          // Handle token chunks
-          if (parsed.type === "token" || typeof parsed.token === "string" || typeof parsed.text === "string") {
-            const token = parsed.token ?? parsed.text ?? parsed.content ?? "";
-            if (token) {
-              if (state.stage !== "answering" && state.stage !== "completed") {
-                state.stage = "answering";
-                state.statusMessage = getStageDescription("answering");
-                callbacks?.onStageChange?.(state.stage);
-              }
-              state.text += token;
-              callbacks?.onToken?.(token);
-              notify();
-            }
+        if (parsed.type === "token" && typeof parsed.text === "string") {
+          if (state.stage !== "answering" && state.stage !== "completed") {
+            state.stage = "answering";
+            state.statusMessage = getStageDescription("answering");
+            callbacks?.onStageChange?.("answering");
           }
+          state.text += parsed.text;
+          callbacks?.onToken?.(parsed.text);
+          notify();
+        }
 
-          // Handle citation objects
-          if (parsed.type === "citation" && parsed.citation) {
-            const c = parsed.citation;
+        if (parsed.type === "citations" && Array.isArray(parsed.citations)) {
+          for (let idx = 0; idx < parsed.citations.length; idx++) {
+            const c = parsed.citations[idx] as Record<string, unknown>;
+            const num = typeof c.n === "number" ? c.n : idx + 1;
+            const id = typeof c.id === "string" ? c.id : `C${num}`;
+            const rawTitle = String(c.title ?? c.source_title ?? "Source Note");
+            const rawPath = c.doc_path ? String(c.doc_path) : undefined;
             const item: CitationItem = {
-              id: c.id || `C${state.citations.length + 1}`,
-              number: c.number || state.citations.length + 1,
-              source_title: c.source_title || c.title || "Note",
-              doc_path: c.doc_path || c.filename,
-              heading: c.heading,
-              page_number: c.page_number,
-              timestamp_s: c.timestamp_s,
-              excerpt: c.excerpt,
-              verified: c.verified ?? true,
-              score: c.score,
+              id,
+              number: num,
+              source_title: rawTitle.replace(/https?:\/\/[^\s]+/gi, "[internal-doc]"),
+              doc_path: rawPath?.replace(/https?:\/\/[^\s]+/gi, "document.md"),
+              heading: typeof c.heading === "string" ? c.heading : undefined,
+              verified:
+                typeof c.verified === "boolean" ? c.verified : undefined,
             };
             if (!state.citations.some((x) => x.id === item.id)) {
               state.citations.push(item);
-              notify();
             }
           }
+          notify();
+        }
 
-          // Handle citations array
-          if (parsed.citations && Array.isArray(parsed.citations)) {
-            for (let idx = 0; idx < parsed.citations.length; idx++) {
-              const c = parsed.citations[idx];
-              const item: CitationItem = {
-                id: c.id || `C${idx + 1}`,
-                number: c.number || idx + 1,
-                source_title: c.source_title || c.title || "Note",
-                doc_path: c.doc_path || c.filename,
-                heading: c.heading,
-                page_number: c.page_number,
-                timestamp_s: c.timestamp_s,
-                excerpt: c.excerpt,
-                verified: c.verified ?? true,
-                score: c.score,
-              };
-              if (!state.citations.some((x) => x.id === item.id)) {
-                state.citations.push(item);
-              }
-            }
-            notify();
-          }
-
-          // Handle metadata
-          if (parsed.type === "meta" || parsed.meta) {
-            state.meta = { ...state.meta, ...(parsed.meta || parsed) };
-            notify();
-          }
-        } catch {
-          // If not JSON, treat raw line as text token
-          if (payloadText && !payloadText.startsWith(":")) {
-            if (state.stage !== "answering") {
-              state.stage = "answering";
-              state.statusMessage = getStageDescription("answering");
-              callbacks?.onStageChange?.(state.stage);
-            }
-            state.text += payloadText + "\n";
-            callbacks?.onToken?.(payloadText + "\n");
-            notify();
-          }
+        if (parsed.type === "meta" && parsed.meta && typeof parsed.meta === "object") {
+          state.meta = {
+            ...state.meta,
+            ...(parsed.meta as StreamMeta),
+          };
+          notify();
         }
       }
     }
 
-    if (state.stage !== "completed") {
+    if (state.stage !== "completed" && state.stage !== "error") {
       state.stage = "completed";
       state.statusMessage = getStageDescription("completed");
       notify();
@@ -374,87 +414,10 @@ export async function parseAskStream(
   } catch (err) {
     state.stage = "error";
     state.error = err instanceof Error ? err.message : String(err);
-    state.statusMessage = `Stream error: ${state.error}`;
+    state.statusMessage = state.error;
     notify();
     callbacks?.onStageChange?.("error");
   }
-
-  // Ensure citations detected in text are recognized
-  if (state.citations.length === 0 && state.text) {
-    state.citations = extractCitationsFromText(state.text);
-  }
-
-  return state;
-}
-
-export interface SimulateStreamOptions {
-  text: string;
-  citations?: CitationItem[];
-  meta?: StreamMeta;
-  onUpdate?: (state: StreamState) => void;
-  charDelayMs?: number;
-  retrievalDelayMs?: number;
-  rerankDelayMs?: number;
-}
-
-/**
- * Simulate typewriter stream for conversational search with status indicators.
- * Used for instant responsive UI testing and offline fallback.
- */
-export async function simulateTypewriterStream(
-  options: SimulateStreamOptions
-): Promise<StreamState> {
-  const {
-    text,
-    citations = [],
-    meta = {},
-    onUpdate,
-    charDelayMs = 12,
-    retrievalDelayMs = 350,
-    rerankDelayMs = 280,
-  } = options;
-
-  const state: StreamState = {
-    stage: "retrieving",
-    text: "",
-    citations: [],
-    meta: { ...meta },
-    statusMessage: getStageDescription("retrieving"),
-  };
-
-  const dispatch = () => onUpdate?.({ ...state });
-
-  // 1. Retrieving stage
-  dispatch();
-  await new Promise((r) => setTimeout(r, retrievalDelayMs));
-
-  // 2. Reranking stage
-  state.stage = "reranking";
-  state.statusMessage = getStageDescription("reranking");
-  dispatch();
-  await new Promise((r) => setTimeout(r, rerankDelayMs));
-
-  // 3. Answering stage with typewriter emission
-  state.stage = "answering";
-  state.statusMessage = getStageDescription("answering");
-  state.citations = citations.length > 0 ? citations : extractCitationsFromText(text);
-  dispatch();
-
-  // Stream word by word / chunk by chunk
-  const words = text.split(" ");
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i] + (i < words.length - 1 ? " " : "");
-    state.text += word;
-    dispatch();
-    // Non-linear natural typewriter jitter
-    const delay = Math.max(4, charDelayMs + (Math.random() * 8 - 4));
-    await new Promise((r) => setTimeout(r, delay));
-  }
-
-  // 4. Completed stage
-  state.stage = "completed";
-  state.statusMessage = getStageDescription("completed");
-  dispatch();
 
   return state;
 }
