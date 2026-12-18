@@ -40,14 +40,17 @@ ZIP_KINDS: frozenset[str] = frozenset({"docx", "epub"})
 _MAX_ZIP_ENTRIES = 10_000
 
 
+_MAGIC_MIME_ALIASES: dict[str, str] = {
+    "audio/x-m4a": "audio/mp4",
+    "audio/x-wav": "audio/wav",
+    "application/ogg": "audio/ogg",
+}
+
+
 def detect_mime(head: bytes) -> str:
-    """Detect MIME type from file head with fallback heuristics."""
-    with contextlib.suppress(Exception):
-        import magic
-
-        return magic.from_buffer(head, mime=True)
-
-    # Polyglots / Executables
+    """Detect MIME type from file head with libmagic and deterministic guards."""
+    # Polyglots / Executables — checked deterministically before libmagic so
+    # truncated ZIPs or executable polyglots cannot be misclassified.
     if head.startswith(b"MZ"):
         return "application/x-dosexec"
     if head.startswith(b"\x7fELF"):
@@ -56,12 +59,22 @@ def detect_mime(head: bytes) -> str:
         return "application/zip"
 
     # Playlists and concat lists: text that makes ffmpeg open other files.
-    # Never media, whatever the file is called (checked before any media type).
+    # Never media, whatever libmagic or the file extension says.
     stripped = head.lstrip(b"\xef\xbb\xbf \t\r\n")
     if stripped.startswith(b"#EXTM3U"):
         return "application/vnd.apple.mpegurl"
     if stripped.startswith(b"ffconcat"):
         return "text/x-ffconcat"
+
+    magic_mime: str | None = None
+    with contextlib.suppress(Exception):
+        import magic
+
+        detected = magic.from_buffer(head, mime=True)
+        if isinstance(detected, str) and detected:
+            magic_mime = _MAGIC_MIME_ALIASES.get(detected, detected)
+            if magic_mime != "application/octet-stream":
+                return magic_mime
 
     media = _media_mime(head)
     if media is not None:
@@ -87,7 +100,7 @@ def detect_mime(head: bytes) -> str:
         if kind is not None:
             return kind.mime
 
-    return "text/plain"
+    return magic_mime or "text/plain"
 
 
 def _media_mime(head: bytes) -> str | None:
