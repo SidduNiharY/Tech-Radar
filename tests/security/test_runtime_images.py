@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = ROOT / "infra" / "docker" / "Dockerfile"
-SERVICES = ["migrate", "bot", "fetcher", "parser", "worker"]
+SERVICES = ["migrate", "bot", "fetcher", "parser", "worker", "api"]
 
 
 def stages() -> dict[str, str]:
@@ -61,16 +61,22 @@ def test_runtime_stage_pins_debian_security_fixes():
         "libssl3t64=3.5.10-1~deb13u1",
         "openssl-provider-legacy=3.5.10-1~deb13u1",
         "libzstd1=1.5.7+dfsg-1+deb13u1",
+        "libc-bin=2.41-12+deb13u6",
+        "libc6=2.41-12+deb13u6",
+        "login.defs=1:4.17.5-0+deb13u1",
+        "passwd=1:4.17.5-0+deb13u1",
     ):
         assert pin in runtime, pin
-    # krb5 libs belong in parser (pulled in by ffmpeg), never runtime.
+    # krb5 and dbus libs belong in parser (pulled in by ffmpeg), never runtime.
     assert "libkrb5-3" not in runtime
+    assert "libdbus-1-3" not in runtime
 
 
 def test_parser_stage_pins_ffmpeg_and_krb5_security_fixes():
     parser = stages()["parser"]
     for pin in (
         "ffmpeg=7:7.1.6-0+deb13u1",
+        "libdbus-1-3=1.16.6-0+deb13u1",
         "libgssapi-krb5-2=1.21.3-5+deb13u2",
         "libk5crypto3=1.21.3-5+deb13u2",
         "libkrb5-3=1.21.3-5+deb13u2",
@@ -111,8 +117,36 @@ def test_postgres_image_replaces_gosu_and_pins_apt_fixes():
         "libzstd1=1.5.4+dfsg2-5+deb12u1",
         "zstd=1.5.4+dfsg2-5+deb12u1",
         "zlib1g=1:1.2.13.dfsg-1+deb12u1",
+        "bsdutils=1:2.38.1-5+deb12u4",
+        "libblkid1=2.38.1-5+deb12u4",
+        "libc-bin=2.36-9+deb12u15",
+        "libc-l10n=2.36-9+deb12u15",
+        "libc6=2.36-9+deb12u15",
+        "libmount1=2.38.1-5+deb12u4",
+        "libsmartcols1=2.38.1-5+deb12u4",
+        "libuuid1=2.38.1-5+deb12u4",
+        "locales=2.36-9+deb12u15",
+        "login=1:4.13.1+dfsg1-0+deb12u1",
+        "mount=2.38.1-5+deb12u4",
+        "passwd=1:4.13.1+dfsg1-0+deb12u1",
+        "util-linux=2.38.1-5+deb12u4",
+        "util-linux-extra=2.38.1-5+deb12u4",
     ):
         assert pin in text, pin
+
+
+def test_api_stage_builds_without_heavy_extras_and_runs_non_root():
+    all_stages = stages()
+    assert "api-build" in all_stages and "api" in all_stages
+    api_build = all_stages["api-build"]
+    assert "uv sync --frozen --no-dev --extra api" in api_build
+    for heavy in ("--extra rag", "--extra parser", "--extra worker"):
+        assert heavy not in api_build
+    api_stage = all_stages["api"]
+    assert "COPY --from=api-build /app /app" in api_stage
+    assert "USER 1000:1000" in api_stage
+    assert '"uvicorn", "techradar.api.main:app"' in api_stage
+    assert '"--host", "0.0.0.0", "--port", "8000"' in api_stage
 
 
 def test_python_never_writes_bytecode_in_read_only_containers():
