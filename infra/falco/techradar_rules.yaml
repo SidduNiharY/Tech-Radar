@@ -141,7 +141,8 @@
       (container.name startswith "techradar-ollama" and
         (fd.name startswith "/root/.ollama/")) or
       (container.name startswith "techradar-clamav" and not container.name startswith "techradar-clamav-update" and fd.name startswith "/run/clamav/") or
-      (container.name startswith "techradar-clamav-update" and fd.name startswith "/var/lib/clamav/")
+      (container.name startswith "techradar-clamav-update" and
+        (fd.name startswith "/var/lib/clamav/" or fd.name startswith "/var/log/clamav/"))
     )
   output: "Write outside allowed tmpfs or volume paths (container=%container.name file=%fd.name proc=%proc.name) exe=%proc.exepath pexe=%proc.pexepath"
   priority: WARNING
@@ -155,9 +156,7 @@
     not (
       container.name startswith "techradar-postgres" or
       container.name startswith "techradar-squid" or
-      container.name startswith "techradar-ollama" or
-      container.name startswith "techradar-clamav-update" or
-      (container.name startswith "techradar-clamav" and not container.name startswith "techradar-clamav-update")
+      container.name startswith "techradar-ollama"
     )
   output: "Root process spawned in non-root container (container=%container.name proc=%proc.name cmdline=%proc.cmdline)"
   priority: CRITICAL

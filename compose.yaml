@@ -191,6 +191,9 @@ services:
     mem_limit: 3g
     cpus: "2.0"
     user: "1000:1000"
+    # Join the clamav group (gid 101) so parser can connect to mode-0660 clamd.sock.
+    group_add:
+      - "101"
     volumes:
       - ./data/raw:/data/raw:ro
       - ./data/library/originals:/data/library/originals:ro
@@ -199,7 +202,7 @@ services:
       - ./data/parse-jobs:/data/parse-jobs
       - ./data/clean:/data/clean
       - ./data/quarantine:/data/quarantine
-      - clamav-sock:/run/clamav
+      - clamav-run:/run/clamav
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
       interval: 10s
@@ -298,12 +301,12 @@ services:
     network_mode: none
     mem_limit: 2g
     cpus: "1.0"
-    environment:
-      CLAMAV_NO_FRESHCLAMD: "true"
-      CLAMAV_NO_MILTERD: "true"
+    user: "100:101"
+    # Bypass upstream /init (which runs sh + chown on :ro db) and run clamd directly.
+    entrypoint: ["clamd", "--foreground"]
     volumes:
       - clamav-db:/var/lib/clamav:ro
-      - clamav-sock:/run/clamav
+      - clamav-run:/run/clamav
       - ./infra/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
     healthcheck:
       test: ["CMD", "clamdscan", "--ping", "10"]
@@ -317,6 +320,12 @@ services:
     image: clamav/clamav:1.4.6@sha256:cbc30de94b6e9b33ac14136ff45306cee02a1f9ae522394a3cc5b9215d1affe9
     mem_limit: 512m
     cpus: "0.5"
+    user: "100:101"
+    # Bypass upstream /init (which writes to read-only /run/clamav via sh) and run freshclam directly.
+    entrypoint: ["freshclam"]
+    tmpfs:
+      - /tmp
+      - /var/log/clamav:uid=100,gid=101,mode=0755
     networks:
       egress_internal:
         ipv4_address: 10.250.10.12
@@ -326,7 +335,7 @@ services:
     volumes:
       - clamav-db:/var/lib/clamav
       - ./infra/clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro
-    command: ["freshclam", "--foreground", "--daemon", "--checks=12"]
+    command: ["--foreground", "--daemon", "--checks=12"]
     restart: unless-stopped
 
   ollama:
@@ -481,7 +490,12 @@ volumes:
   pgdata:
   ollama:
   clamav-db:
-  clamav-sock:
+  clamav-run:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=100,gid=101,mode=0750"
 
 secrets:
   pg_superuser_password:

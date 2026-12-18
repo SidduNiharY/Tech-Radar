@@ -308,3 +308,36 @@ def test_parser_runs_under_an_init_process(compose_data):
     svc = compose_data["services"]["parser"]
     assert svc.get("init") is True
     assert svc["network_mode"] == "none" and svc["read_only"] is True
+
+
+def test_clamav_and_updater_run_non_root_without_init_shell(compose_data, exceptions_data):
+    # Direct clamd/freshclam entrypoints avoid the upstream /init shell (blocked by Falco)
+    # and drop UID 0 completely; parser joins gid 101 to reach the mode-0660 clamd socket.
+    clamav = compose_data["services"]["clamav"]
+    assert clamav["user"] == "100:101"
+    assert clamav["entrypoint"] == ["clamd", "--foreground"]
+    assert clamav["network_mode"] == "none"
+    assert clamav["read_only"] is True
+    assert clamav["cap_drop"] == ["ALL"]
+    assert "clamav-db:/var/lib/clamav:ro" in clamav["volumes"]
+    assert "clamav-run:/run/clamav" in clamav["volumes"]
+
+    parser = compose_data["services"]["parser"]
+    assert "101" in [str(g) for g in parser.get("group_add", [])]
+    assert "clamav-run:/run/clamav" in parser["volumes"]
+
+    updater = compose_data["services"]["clamav-update"]
+    assert updater["user"] == "100:101"
+    assert updater["entrypoint"] == ["freshclam"]
+    assert updater["read_only"] is True
+    assert updater["cap_drop"] == ["ALL"]
+    assert "/var/log/clamav:uid=100,gid=101,mode=0755" in updater.get("tmpfs", [])
+
+    run_vol = compose_data["volumes"]["clamav-run"]
+    opts = run_vol["driver_opts"]
+    assert opts["type"] == "tmpfs" and opts["device"] == "tmpfs"
+    assert {"uid=100", "gid=101", "mode=0750"} <= set(opts["o"].split(","))
+    assert "clamav-sock" not in compose_data["volumes"]
+
+    root_exc = exceptions_data.get("root_start", {})
+    assert "clamav" not in root_exc and "clamav-update" not in root_exc

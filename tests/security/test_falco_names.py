@@ -86,7 +86,11 @@ def test_write_rule_allowlist_is_narrow():
         assert prefix.endswith("/"), prefix  # "/run" would also allow "/run-evil"
         assert not "/run/secrets/".startswith(prefix), prefix  # secrets stay watched
     # Service-only paths are allowed only for that service's containers.
-    for service, path in [("ollama", "/root/.ollama/"), ("squid", "/var/spool/squid/")]:
+    for service, path in [
+        ("ollama", "/root/.ollama/"),
+        ("squid", "/var/spool/squid/"),
+        ("clamav-update", "/var/log/clamav/"),
+    ]:
         pattern = (
             rf'container\.name startswith "techradar-{service}" and'
             rf'\s+\(?[^)]*fd\.name startswith "{path}"'
@@ -142,6 +146,16 @@ def test_root_start_rule_matches_compose_exceptions():
     cond = _rule("TR new root process")["condition"]
     excepted_in_rule = set(re.findall(r'container\.name startswith "techradar-([^"]+)"', cond))
     assert excepted_in_rule == want
+
+
+def test_clamav_and_updater_not_excepted_from_root_process_rule():
+    expected = yaml.safe_load((ROOT / "infra/falco/expected_programs.yaml").read_text("utf-8"))
+    exceptions = yaml.safe_load((ROOT / "infra/policy/compose_exceptions.yaml").read_text("utf-8"))
+    cond = _rule("TR new root process")["condition"]
+    for svc in ("clamav", "clamav-update"):
+        assert svc not in expected.get("root_start", [])
+        assert svc not in exceptions.get("root_start", {})
+    assert "techradar-clamav" not in cond
 
 
 def test_container_rules_skip_docker_runtime_setup():
