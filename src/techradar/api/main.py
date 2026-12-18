@@ -13,8 +13,10 @@ Only the Next.js server talks to it, over the internal network (no published por
 from __future__ import annotations
 
 import logging
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -27,11 +29,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from techradar.api.deps import require_caller
 from techradar.api.resources import Resources
 from techradar.api.routes import ROUTERS
+from techradar.api.uploads import MAX_UPLOAD_SIZE_BYTES
 from techradar.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
 MAX_BODY: int = 65_536
+UPLOAD_PATHS: frozenset[tuple[str, str]] = frozenset({("POST", "/v1/library/uploads")})
 ALLOWED_HOSTS = ["api", "localhost", "127.0.0.1"]
 TEST_HOST = "testserver"  # what Starlette's TestClient sends; never trusted in production
 
@@ -39,34 +43,50 @@ TEST_HOST = "testserver"  # what Starlette's TestClient sends; never trusted in 
 class BodyLimit:
     """Refuse request bodies over `max_body` bytes (413) before the app sees them.
 
-    A declared Content-Length is checked first (not plain digits: 400). The body is then read
-    and counted chunk by chunk, so a chunked body without a length is held to the same limit,
-    and replayed to the app. Bodies are small (64 KB), so buffering them is cheap.
+    A declared Content-Length is checked first (not plain digits: 400). General routes are
+    buffered and capped at `max_body` (64 KB), so chunked bodies without a length are held to
+    the same limit. Configured upload routes (`POST /v1/library/uploads`) are capped at
+    `upload_max_body` on Content-Length and streamed directly to the route handler, which
+    enforces the per-upload byte cap chunk by chunk without buffering 300 MB in memory.
     """
 
-    def __init__(self, app: ASGIApp, max_body: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_body: int,
+        *,
+        upload_max_body: int = MAX_UPLOAD_SIZE_BYTES,
+        upload_paths: frozenset[tuple[str, str]] = UPLOAD_PATHS,
+    ) -> None:
         self.app = app
         self.max_body = max_body
+        self.upload_max_body = upload_max_body
+        self.upload_paths = upload_paths
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        is_upload = (scope.get("method"), scope.get("path")) in self.upload_paths
+        limit = self.upload_max_body if is_upload else self.max_body
         for name, value in scope["headers"]:
             if name == b"content-length":
                 if not value.isdigit():
                     await JSONResponse({"detail": "Bad request"}, 400)(scope, receive, send)
                     return
-                if int(value) > self.max_body:
+                if int(value) > limit:
                     await _too_large(scope, receive, send)
                     return
+        if is_upload:
+            await self.app(scope, receive, send)
+            return
         body = bytearray()
         while True:
             message = await receive()
             if message["type"] != "http.request":
                 return  # the client went away
             body.extend(message.get("body", b""))
-            if len(body) > self.max_body:
+            if len(body) > limit:
                 await _too_large(scope, receive, send)
                 return
             if not message.get("more_body", False):
@@ -135,9 +155,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.resources = resources
+    app.state.upload_timestamps = deque[datetime]()
 
     # The last middleware added runs first: the host check, then the body limit.
-    app.add_middleware(BodyLimit, max_body=MAX_BODY)
+    app.add_middleware(BodyLimit, max_body=MAX_BODY, upload_max_body=MAX_UPLOAD_SIZE_BYTES)
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=ALLOWED_HOSTS + ([] if is_prod else [TEST_HOST]),

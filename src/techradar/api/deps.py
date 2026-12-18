@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.api.resources import Defer, Resources, ollama_ps, ollama_tags, read_meminfo
+from techradar.api.uploads import UploadLimits
 from techradar.llm.roles import RoleConfigError, load_roles
 from techradar.models.approved import ApprovedEntry, ApprovedListError, load_approved
 from techradar.settings import SecretError, Settings, get_settings, read_secret
@@ -176,6 +177,16 @@ def web_session(x_tr_session: str | None = Header(None)) -> str:
     return session_id
 
 
+def get_uploads_dir(request: Request) -> Path:
+    """Directory for raw web library uploads (`data/library-uploads`, D48 / SEC-57)."""
+    return app_settings(request).data_dir / "library-uploads"
+
+
+def get_upload_limits() -> UploadLimits:
+    """Per-upload byte cap, directory quota, and hourly rate limit."""
+    return UploadLimits()
+
+
 # Parameter types for routes (FastAPI resolves them; tests override the functions above).
 WebSession = Annotated[str, Depends(web_session)]
 AppSession = Annotated[AsyncSession, Depends(get_session)]
@@ -183,6 +194,8 @@ RoSession = Annotated[AsyncSession, Depends(get_ro_session)]
 Now = Annotated[datetime, Depends(get_now)]
 AppSettings = Annotated[Settings, Depends(app_settings)]
 DeferJob = Annotated[Defer, Depends(get_defer)]
+UploadsDir = Annotated[Path, Depends(get_uploads_dir)]
+UploadLimitsDep = Annotated[UploadLimits, Depends(get_upload_limits)]
 Roles = Annotated[dict[str, str], Depends(get_roles)]
 LoadedModels = Annotated[list[dict[str, Any]], Depends(get_loaded_models)]
 Memory = Annotated[tuple[int, int], Depends(get_memory)]

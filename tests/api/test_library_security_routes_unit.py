@@ -116,6 +116,38 @@ def test_chapters_of_an_unknown_doc_is_404_and_ids_are_bounded(settings) -> None
         assert c.get(f"/v1/library/docs/{bad}/chapters", headers=AUTH).status_code == 422
 
 
+def test_mark_chapter_read_defers_make_chapter_cards(settings) -> None:
+    unread = _chapter(1, read_at=None)
+    already = _chapter(2, read_at=READY)
+    session = ScriptedSession(rows={(LibraryChapter, 101): unread, (LibraryChapter, 102): already})
+    defer = FakeDefer()
+    app = create_app(settings)
+    use_fakes(app, session, defer)
+    c = TestClient(app)
+
+    r = c.post("/v1/library/chapters/101/read", headers=AUTH)
+    assert r.status_code == 202
+    assert r.json() == {"chapter_id": 101, "queued": True, "already_read": False}
+    assert defer.calls == [("make_chapter_cards", {"chapter_id": 101})]
+
+    r2 = c.post("/v1/library/chapters/102/read", headers=AUTH)
+    assert r2.status_code == 202
+    assert r2.json() == {"chapter_id": 102, "queued": False, "already_read": True}
+    assert len(defer.calls) == 1
+
+    assert c.post("/v1/library/chapters/999/read", headers=AUTH).status_code == 404
+    assert c.post("/v1/library/chapters/0/read", headers=AUTH).status_code == 422
+
+
+def test_mark_chapter_read_503_when_queue_unavailable(settings) -> None:
+    session = ScriptedSession(rows={(LibraryChapter, 101): _chapter(1, read_at=None)})
+    app = create_app(settings)
+    use_fakes(app, session, FakeDefer(fail=True))
+    r = TestClient(app).post("/v1/library/chapters/101/read", headers=AUTH)
+    assert r.status_code == 503
+    assert r.json() == {"detail": "Service unavailable"}
+
+
 # --- quarantine -------------------------------------------------------------------------
 
 

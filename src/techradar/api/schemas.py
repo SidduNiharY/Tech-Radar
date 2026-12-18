@@ -25,9 +25,11 @@ __all__ = [
     "AlertOut",
     "AskResponse",
     "ChapterOut",
+    "ChapterReadResponse",
     "DocOut",
     "HeartbeatOut",
     "QuarantineOut",
+    "UploadResponse",
     "CountdownOut",
     "CoverageCell",
     "CutoffOut",
@@ -539,6 +541,22 @@ class ChapterOut(_Out):
     pages: str | None = None
     read: bool
     has_summary: bool
+
+
+class ChapterReadResponse(_Out):
+    """Result of queueing chapter card/revision generation on mark-read."""
+
+    chapter_id: int
+    queued: bool
+    already_read: bool
+
+
+class UploadResponse(_Out):
+    """Result of saving a library upload to `data/library-uploads` (D48, SEC-57)."""
+
+    name: str
+    size_bytes: int
+    queued: bool
 
 
 class QuarantineOut(_Out):
