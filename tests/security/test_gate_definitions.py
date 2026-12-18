@@ -58,10 +58,159 @@ def test_gate1_runs_the_plan_checks(needle: str):
 
 @pytest.mark.parametrize(
     ("gate", "earlier_marker"),
-    [("gate-3", "tests/library"), ("gate-4", "tests/briefing"), ("gate-5", "tests/api")],
+    [
+        ("gate-3", "tests/library"),
+        ("gate-4", "tests/briefing"),
+        ("gate-5", "tests/api"),
+        ("gate-6", "tests/planner"),
+        ("gate-7", "tests/voice"),
+        ("gate-8", "tests/world"),
+        ("gate-9", "tests/exams"),
+        ("gate-10", "tests/group"),
+        ("gate-11", "tests/models"),
+        ("gate-12", "tests/feedback"),
+    ],
 )
 def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
     assert earlier_marker in dry_run(gate)
+
+
+@pytest.mark.parametrize(
+    ("gate", "required_markers"),
+    [
+        (
+            "gate-3",
+            [
+                "tests/briefing",
+                "tests/practice",
+                "tests/exams/test_watcher.py",
+                "tests/bot",
+                "WAITING:",
+                "Sign docs/security/gates.md only when every WAITING item above has passed.",
+            ],
+        ),
+        (
+            "gate-4",
+            [
+                "tests/api",
+                "tests/test_tickets.py",
+                "Playwright",
+                "OWASP ZAP",
+                "axe",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-5",
+            [
+                "tests/planner",
+                "tests/ops",
+                "tests/e2e/test_catch_up.py",
+                "30-hour catch-up",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-6",
+            [
+                "tests/voice",
+                "tests/english",
+                "check_model_files.py",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-7",
+            [
+                "tests/world",
+                "tests/night",
+                "SearXNG",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-8",
+            [
+                "lint-imports",
+                "tests/exams",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-9",
+            [
+                "tests/group",
+                "tests/voice_live",
+                "nmap -sU",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-10",
+            [
+                "tests/models",
+                "tests/mcp",
+                "tests/digest",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-11",
+            [
+                "tests/feedback",
+                "tests/profile",
+                "WAITING:",
+            ],
+        ),
+        (
+            "gate-12",
+            [
+                "lint-imports",
+                "tests/jarvis",
+                "68 security controls",
+                "WAITING:",
+            ],
+        ),
+    ],
+)
+def test_gates_3_to_12_run_phase_checks_and_honest_waiting(gate: str, required_markers: list[str]):
+    out = dry_run(gate)
+    for marker in required_markers:
+        assert marker in out, f"{gate} missing '{marker}'"
+
+
+@pytest.mark.parametrize(
+    "mac_gate",
+    [
+        "gate-1-mac",
+        "gate-2-mac",
+        "gate-2b-mac",
+        "gate-2c-mac",
+        "gate-3-mac",
+        "gate-4-mac",
+        "gate-5-mac",
+        "gate-6-mac",
+        "gate-7-mac",
+        "gate-8-mac",
+        "gate-9-mac",
+        "gate-10-mac",
+        "gate-11-mac",
+        "gate-12-mac",
+    ],
+)
+def test_mac_gates_run_only_portable_checks(mac_gate: str):
+    out = dry_run(mac_gate)
+    assert "ruff check" in out
+    server_only_commands = [
+        "-m db",
+        "-m egress",
+        "sudo OWNER",
+        "bash infra/backup/restore_test.sh",
+        "bash security/simulate",
+        "trivy image",
+    ]
+    for server_only in server_only_commands:
+        assert server_only not in out, f"{mac_gate} leaked server-only command: {server_only}"
 
 
 def test_makefile_has_no_mac_only_paths():
