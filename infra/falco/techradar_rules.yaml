@@ -47,6 +47,10 @@
       (container.name startswith "techradar-parser" and not proc.name in (tr_parser_programs)) or
       (container.name startswith "techradar-worker" and not container.name startswith "techradar-worker-bulk" and not proc.name in (tr_worker_programs)) or
       (container.name startswith "techradar-worker-bulk" and not proc.name in (tr_worker-bulk_programs)) or
+      (container.name startswith "techradar-api" and not container.name startswith "techradar-api-voice" and not proc.name in (tr_api_programs)) or
+      (container.name startswith "techradar-api-voice" and not proc.name in (tr_api-voice_programs)) or
+      (container.name startswith "techradar-jarvis" and not proc.name in (tr_jarvis_programs)) or
+      (container.name startswith "techradar-web" and not proc.name in (tr_web_programs)) or
       (container.name startswith "techradar-ollama" and not proc.name in (tr_ollama_programs))
     )
   output: "Unexpected program started in container (container=%container.name proc=%proc.name cmdline=%proc.cmdline) exe=%proc.exepath pexe=%proc.pexepath"
@@ -71,7 +75,9 @@
       container.name startswith "techradar-worker" or
       container.name startswith "techradar-migrate" or
       container.name startswith "techradar-jarvis" or
-      container.name startswith "techradar-api" or
+      (container.name startswith "techradar-api" and not container.name startswith "techradar-api-voice") or
+      container.name startswith "techradar-api-voice" or
+      container.name startswith "techradar-web" or
       container.name startswith "techradar-postgres" or
       container.name startswith "techradar-ollama" or
       container.name startswith "techradar-voice-worker"
@@ -116,6 +122,10 @@
       (container.name startswith "techradar-parser" and not proc.name in (tr_parser_programs)) or
       (container.name startswith "techradar-worker" and not container.name startswith "techradar-worker-bulk" and not proc.name in (tr_worker_programs)) or
       (container.name startswith "techradar-worker-bulk" and not proc.name in (tr_worker-bulk_programs)) or
+      (container.name startswith "techradar-api" and not container.name startswith "techradar-api-voice" and not proc.name in (tr_api_programs)) or
+      (container.name startswith "techradar-api-voice" and not proc.name in (tr_api-voice_programs)) or
+      (container.name startswith "techradar-jarvis" and not proc.name in (tr_jarvis_programs)) or
+      (container.name startswith "techradar-web" and not proc.name in (tr_web_programs)) or
       (container.name startswith "techradar-ollama" and not proc.name in (tr_ollama_programs))
     )
   output: "Secret opened by unexpected program (container=%container.name file=%fd.name proc=%proc.name cmdline=%proc.cmdline) exe=%proc.exepath pexe=%proc.pexepath"
@@ -142,7 +152,9 @@
         (fd.name startswith "/root/.ollama/")) or
       (container.name startswith "techradar-clamav" and not container.name startswith "techradar-clamav-update" and fd.name startswith "/run/clamav/") or
       (container.name startswith "techradar-clamav-update" and
-        (fd.name startswith "/var/lib/clamav/" or fd.name startswith "/var/log/clamav/"))
+        (fd.name startswith "/var/lib/clamav/" or fd.name startswith "/var/log/clamav/")) or
+      (container.name startswith "techradar-web" and fd.name startswith "/app/.next/cache/") or
+      (container.name startswith "techradar-api-voice" and fd.name startswith "/run/techradar/")
     )
   output: "Write outside allowed tmpfs or volume paths (container=%container.name file=%fd.name proc=%proc.name) exe=%proc.exepath pexe=%proc.pexepath"
   priority: WARNING

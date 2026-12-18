@@ -12,3 +12,7 @@ Files required in Phase 1:
 - `telegram_bot_token`: Telegram Bot API token
 - `alerter_bot_token`: Standalone security alerter Telegram bot token
 - `restic_password`: Encrypted backup repository password
+
+Files required in Phase 4 & Phase 12 (`web` and `jarvis` profiles):
+- `api_service_token`: Shared service token sent by `web` and `voice-live` in `X-Service-Token` to `api` and `api-voice` (generate with `openssl rand -hex 32`)
+- `voice_live_token`: Reserved token for host-side `voice-live` client authentication (Phase 12)

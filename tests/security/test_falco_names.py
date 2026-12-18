@@ -32,7 +32,7 @@ def test_every_falco_service_prefix_names_a_real_container():
     prefixes = set(re.findall(r'container\.name startswith "([^"]+)"', text))
     assert "techradar-" in prefixes
     # Services planned for later phases have no container yet.
-    later = {"jarvis", "api", "voice-worker", "changedetection", "searxng", "zap"}
+    later = {"voice-worker", "changedetection", "searxng", "zap"}
     for prefix in prefixes:
         svc = prefix.removeprefix("techradar-")
         if svc in later:
@@ -74,6 +74,15 @@ def test_clamav_prefix_never_catches_the_updater():
             assert 'not container.name startswith "techradar-clamav-update"' in line, line
 
 
+def test_api_prefix_never_catches_api_voice():
+    # "techradar-api" is also a prefix of "techradar-api-voice-1", which has
+    # its own program list and Unix-socket-only contract.
+    rules = (ROOT / "infra/falco/techradar_rules.yaml").read_text(encoding="utf-8")
+    for line in rules.splitlines():
+        if 'startswith "techradar-api"' in line:
+            assert 'not container.name startswith "techradar-api-voice"' in line, line
+
+
 def test_write_rule_allowlist_is_narrow():
     text = (ROOT / "infra/falco/techradar_rules.yaml").read_text(encoding="utf-8")
     rules = yaml.safe_load(text)
@@ -90,6 +99,8 @@ def test_write_rule_allowlist_is_narrow():
         ("ollama", "/root/.ollama/"),
         ("squid", "/var/spool/squid/"),
         ("clamav-update", "/var/log/clamav/"),
+        ("web", "/app/.next/cache/"),
+        ("api-voice", "/run/techradar/"),
     ]:
         pattern = (
             rf'container\.name startswith "techradar-{service}" and'
