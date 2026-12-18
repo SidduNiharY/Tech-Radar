@@ -12,6 +12,20 @@ RUN apt-get update \
         libzstd1=1.5.4+dfsg2-5+deb12u1 \
         zstd=1.5.4+dfsg2-5+deb12u1 \
         zlib1g=1:1.2.13.dfsg-1+deb12u1 \
+        bsdutils=1:2.38.1-5+deb12u4 \
+        libblkid1=2.38.1-5+deb12u4 \
+        libc-bin=2.36-9+deb12u15 \
+        libc-l10n=2.36-9+deb12u15 \
+        libc6=2.36-9+deb12u15 \
+        libmount1=2.38.1-5+deb12u4 \
+        libsmartcols1=2.38.1-5+deb12u4 \
+        libuuid1=2.38.1-5+deb12u4 \
+        locales=2.36-9+deb12u15 \
+        login=1:4.13.1+dfsg1-0+deb12u1 \
+        mount=2.38.1-5+deb12u4 \
+        passwd=1:4.13.1+dfsg1-0+deb12u1 \
+        util-linux=2.38.1-5+deb12u4 \
+        util-linux-extra=2.38.1-5+deb12u4 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /usr/local/bin/gosu
 # Replaces the Go gosu binary (deleted above, so scanners see it is gone and

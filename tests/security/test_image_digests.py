@@ -19,6 +19,7 @@ PIN = re.compile(r"([\w./:-]+)@sha256:([0-9a-f]+)")
 def pinned_images() -> list[tuple[str, str, str]]:
     files = [ROOT / "compose.yaml", ROOT / "compose.dev.yaml"]
     files += sorted((ROOT / "infra").rglob("Dockerfile*"))
+    files += sorted((ROOT / "apps").rglob("Dockerfile*"))
     files += sorted((ROOT / "security" / "simulate").glob("*.sh"))
     found = []
     for path in files:
@@ -49,7 +50,9 @@ def looks_fake(digest: str) -> str | None:
 
 
 def test_there_are_pinned_images():
-    assert len(pinned_images()) >= 9
+    found = pinned_images()
+    assert len(found) >= 10
+    assert any(where.startswith("apps/web/Dockerfile:") for where, _, _ in found)
 
 
 def test_every_pinned_digest_looks_real():

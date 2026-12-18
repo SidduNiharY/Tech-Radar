@@ -129,9 +129,20 @@ def test_clamav_has_no_network(compose_data):
         assert compose_data["services"]["clamav"].get("network_mode") == "none"
 
 
+def _is_internet_network(cfg: dict | None) -> bool:
+    """True unless the network is internal or explicitly disables outbound NAT masquerade."""
+    data = cfg or {}
+    if data.get("internal"):
+        return False
+    driver_opts = data.get("driver_opts") or {}
+    return str(driver_opts.get("com.docker.network.bridge.enable_ip_masquerade", "")).lower() != (
+        "false"
+    )
+
+
 def test_only_allowed_services_on_internet_networks(compose_data):
     open_nets = {
-        n for n, cfg in compose_data.get("networks", {}).items() if not (cfg or {}).get("internal")
+        n for n, cfg in compose_data.get("networks", {}).items() if _is_internet_network(cfg)
     }
     for name, svc in compose_data.get("services", {}).items():
         if set(svc.get("networks", [])) & open_nets or (
@@ -140,6 +151,33 @@ def test_only_allowed_services_on_internet_networks(compose_data):
             assert name in {"squid", "ollama-pull", "egress-probe"}, (
                 f"{name} cannot be on non-internal network"
             )
+
+
+def test_edge_network_has_no_masquerade(compose_data):
+    edge = compose_data["networks"]["edge"]
+    assert edge.get("driver") == "bridge"
+    assert not edge.get("internal")
+    opts = edge.get("driver_opts") or {}
+    assert opts.get("com.docker.network.bridge.enable_ip_masquerade") == "false"
+
+
+def test_only_web_on_edge(compose_data):
+    holders = {
+        name
+        for name, svc in compose_data["services"].items()
+        if "edge" in (svc.get("networks") or [])
+    }
+    assert holders == {"web"}
+
+
+def test_web_internal_network_is_internal(compose_data):
+    assert compose_data["networks"]["web_internal"].get("internal") is True
+    holders = {
+        name
+        for name, svc in compose_data["services"].items()
+        if "web_internal" in (svc.get("networks") or [])
+    }
+    assert holders == {"api", "web"}
 
 
 def test_ollama_origins_not_wildcard(compose_data):
@@ -184,6 +222,11 @@ def test_falco_knows_the_new_programs():
     assert "procrastinate" in data["services"]["worker"]
     assert "procrastinate" in data["services"]["worker-bulk"]
     assert "worker-bulk" in data["internal_only"]
+    assert {"python", "uvicorn"} <= set(data["services"]["api"])
+    assert {"python", "uvicorn"} <= set(data["services"]["api-voice"])
+    assert {"python", "procrastinate"} <= set(data["services"]["jarvis"])
+    assert data["services"]["web"] == ["node"]
+    assert {"api", "api-voice", "jarvis", "web"} <= set(data["internal_only"])
 
 
 def test_parser_writes_only_media_and_its_own_folders(compose_data):
@@ -269,16 +312,39 @@ def test_owner_drop_folder_is_only_where_the_code_uses_it(compose_data):
 
 def test_voice_audio_is_only_where_the_code_uses_it(compose_data):
     # Phase 6: the bot writes voice/in only; the worker's cleanup_voice_job deletes recordings
-    # and spoken replies after 24 hours. The parser and every other service never see them.
+    # and spoken replies after 24 hours; the API streams kept recordings and word drills :ro.
+    # The parser and every other service never see them.
     holders = {
         name
         for name, svc in compose_data["services"].items()
         if any(str(v).split(":")[1].startswith("/data/voice") for v in svc.get("volumes", []))
     }
-    assert holders == {"bot", "worker"}
+    assert holders == {"api", "bot", "worker"}
     bot_rw, _ = _mounts(compose_data["services"]["bot"])
     assert {p for p in bot_rw if p.startswith("/data/voice")} == {"/data/voice/in"}
+    api_rw, api_ro = _mounts(compose_data["services"]["api"])
+    assert not {p for p in api_rw if p.startswith("/data/voice")}
+    assert {p for p in api_ro if p.startswith("/data/voice")} == {
+        "/data/voice/in",
+        "/data/voice/words",
+    }
     assert "./data/voice:/data/voice" in compose_data["services"]["worker"]["volumes"]
+
+
+def test_library_uploads_are_only_in_api_and_worker(compose_data):
+    # Phase 4 Task 6c (SEC-57, D48): web uploads land in data/library-uploads (written by api),
+    # and worker's intake_library picks them up into the sandboxed intake pipeline.
+    holders = {
+        name
+        for name, svc in compose_data["services"].items()
+        if any(str(v).split(":")[1] == "/data/library-uploads" for v in svc.get("volumes", []))
+    }
+    assert holders == {"api", "worker"}
+    for name in holders:
+        assert (
+            "./data/library-uploads:/data/library-uploads"
+            in compose_data["services"][name]["volumes"]
+        ), name
 
 
 def test_worker_can_read_and_sweep_the_quarantine_folder(compose_data):
@@ -292,14 +358,15 @@ def test_worker_can_read_and_sweep_the_quarantine_folder(compose_data):
 
 
 def test_quarantine_mounts_are_only_where_the_code_uses_them(compose_data):
-    # Writers: the parser (gateway.quarantine_file), the worker (retention) and the bot
-    # (/quarantine Delete). worker-bulk only records paths (hold_library_doc), no mount.
+    # Writers: parser (gateway.quarantine_file), worker (retention), bot (/quarantine Delete),
+    # and api (POST /v1/tickets/confirm running quarantine.delete -> remove_held_file).
+    # worker-bulk only records paths (hold_library_doc), no mount.
     holders = {
         name
         for name, svc in compose_data["services"].items()
         if any(str(v).split(":")[1] == "/data/quarantine" for v in svc.get("volumes", []))
     }
-    assert holders == {"parser", "worker", "bot"}
+    assert holders == {"parser", "worker", "bot", "api"}
 
 
 def test_parser_runs_under_an_init_process(compose_data):
@@ -308,3 +375,138 @@ def test_parser_runs_under_an_init_process(compose_data):
     svc = compose_data["services"]["parser"]
     assert svc.get("init") is True
     assert svc["network_mode"] == "none" and svc["read_only"] is True
+
+
+def test_clamav_and_updater_run_non_root_without_init_shell(compose_data, exceptions_data):
+    # Direct clamd/freshclam entrypoints avoid the upstream /init shell (blocked by Falco)
+    # and drop UID 0 completely; parser joins gid 101 to reach the mode-0660 clamd socket.
+    clamav = compose_data["services"]["clamav"]
+    assert clamav["user"] == "100:101"
+    assert clamav["entrypoint"] == ["clamd", "--foreground"]
+    assert clamav["network_mode"] == "none"
+    assert clamav["read_only"] is True
+    assert clamav["cap_drop"] == ["ALL"]
+    assert "clamav-db:/var/lib/clamav:ro" in clamav["volumes"]
+    assert "clamav-run:/run/clamav" in clamav["volumes"]
+
+    parser = compose_data["services"]["parser"]
+    assert "101" in [str(g) for g in parser.get("group_add", [])]
+    assert "clamav-run:/run/clamav" in parser["volumes"]
+
+    updater = compose_data["services"]["clamav-update"]
+    assert updater["user"] == "100:101"
+    assert updater["entrypoint"] == ["freshclam"]
+    assert updater["read_only"] is True
+    assert updater["cap_drop"] == ["ALL"]
+    assert "/var/log/clamav:uid=100,gid=101,mode=0755" in updater.get("tmpfs", [])
+
+    run_vol = compose_data["volumes"]["clamav-run"]
+    opts = run_vol["driver_opts"]
+    assert opts["type"] == "tmpfs" and opts["device"] == "tmpfs"
+    assert {"uid=100", "gid=101", "mode=0750"} <= set(opts["o"].split(","))
+    assert "clamav-sock" not in compose_data["volumes"]
+
+    root_exc = exceptions_data.get("root_start", {})
+    assert "clamav" not in root_exc and "clamav-update" not in root_exc
+
+
+def test_api_service_is_hardened_and_internal_only(compose_data):
+    # Phase 4 Task 6 (SEC-02, SEC-07, SEC-27, D20): api sits strictly on internal networks with
+    # zero published ports, read-only vault/alerts/models/voice mounts, and rw only for uploads
+    # and quarantine delete tickets.
+    svc = compose_data["services"]["api"]
+    assert "ports" not in svc
+    assert svc["profiles"] == ["web"]
+    assert svc["networks"] == ["db", "llm", "web_internal"]
+    assert svc["build"]["target"] == "api"
+    assert svc["user"] == "1000:1000" and svc["read_only"] is True
+    assert svc["cap_drop"] == ["ALL"]
+    rw, ro = _mounts(svc)
+    assert rw == {"/data/library-uploads", "/data/quarantine"}
+    assert ro == {
+        "/data/vault",
+        "/alerts",
+        "/data/voice/in",
+        "/data/voice/words",
+        "/infra/models/roles.yaml",
+        "/infra/models/approved.yaml",
+    }
+    assert set(svc["secrets"]) == {"tr_app_password", "tr_ro_password", "api_service_token"}
+    env = svc["environment"]
+    assert env["TR_ENV"] == "${TR_ENV:-prod}"
+    assert env["TR_ALERT_LOG"] == "/alerts/alerts.jsonl"
+    assert env["TR_SECRETS_DIR"] == "/run/secrets"
+
+
+def test_web_service_is_hardened_and_loopback_only(compose_data):
+    # Phase 4 Task 6 (SEC-02, SEC-07, SEC-27, SEC-54): Next.js BFF publishes loopback-only port
+    # 127.0.0.1:3000:3000, mounts zero host volumes, and fails closed when owner/origin are unset.
+    svc = compose_data["services"]["web"]
+    assert svc["profiles"] == ["web"]
+    assert svc["networks"] == ["web_internal", "edge"]
+    assert svc["ports"] == ["127.0.0.1:3000:3000"]
+    assert svc["build"] == {"context": "./apps/web", "dockerfile": "Dockerfile"}
+    assert svc["user"] == "1000:1000" and svc["read_only"] is True
+    assert svc["cap_drop"] == ["ALL"]
+    assert not svc.get("volumes")
+    assert {"/tmp", "/app/.next/cache:uid=1000,gid=1000"} <= set(svc.get("tmpfs", []))  # noqa: S108
+    assert svc["secrets"] == ["api_service_token"]
+    env = svc["environment"]
+    assert env["NODE_ENV"] == "production"
+    assert env["NEXT_TELEMETRY_DISABLED"] == "1"
+    assert env["TR_API_URL"] == "http://api:8000"
+    assert env["TR_API_SERVICE_TOKEN_FILE"] == "/run/secrets/api_service_token"  # noqa: S105
+    assert env["TR_OWNER_LOGIN"] == "${TR_OWNER_LOGIN:-}"
+    assert env["TR_PUBLIC_ORIGIN"] == "${TR_PUBLIC_ORIGIN:-}"
+
+
+def test_api_voice_has_no_tcp_port_and_uses_unix_socket(compose_data):
+    # Phase 12 Task 4 (SEC-27, D44): api-voice exposes zero TCP ports and binds exclusively to
+    # the shared Unix domain socket volume for the host-side voice-live client.
+    svc = compose_data["services"]["api-voice"]
+    assert "ports" not in svc
+    assert svc["profiles"] == ["jarvis"]
+    assert svc["networks"] == ["db"]
+    assert svc["build"]["target"] == "api"
+    assert svc["user"] == "1000:1000" and svc["read_only"] is True
+    assert svc["cap_drop"] == ["ALL"]
+    cmd = svc["command"]
+    assert "--uds" in cmd and "/run/techradar/api.sock" in cmd
+    assert "--no-proxy-headers" in cmd
+    assert svc["volumes"] == ["api-sock:/run/techradar"]
+    assert set(svc["secrets"]) == {"tr_app_password", "tr_ro_password", "api_service_token"}
+    assert svc["environment"]["TR_ENV"] == "${TR_ENV:-prod}"
+
+    sock_vol = compose_data["volumes"]["api-sock"]
+    opts = sock_vol["driver_opts"]
+    assert opts["type"] == "tmpfs" and opts["device"] == "tmpfs"
+    assert {"uid=1000", "gid=1000", "mode=0750"} <= set(opts["o"].split(","))
+
+
+def test_jarvis_worker_is_isolated_to_jarvis_queue_and_subdir(compose_data):
+    # Phase 12 Task 4: dedicated Jarvis worker consumes only the jarvis queue with concurrency=1,
+    # mounts the vault read-only with rw overlay restricted to /data/vault/jarvis.
+    svc = compose_data["services"]["jarvis"]
+    assert "ports" not in svc
+    assert svc["profiles"] == ["jarvis"]
+    assert svc["networks"] == ["db", "llm"]
+    assert svc["build"]["target"] == "worker"
+    assert "--queues=jarvis" in svc["command"]
+    assert "--concurrency=1" in svc["command"]
+    assert svc["user"] == "1000:1000" and svc["read_only"] is True
+    assert svc["cap_drop"] == ["ALL"]
+    rw, ro = _mounts(svc)
+    assert rw == {"/data/vault/jarvis"}
+    assert ro == {"/data/vault", "/infra/models/roles.yaml"}
+    assert svc["secrets"] == ["tr_app_password"]
+    assert svc["environment"]["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
+
+
+def test_secrets_example_documents_and_stubs_web_and_voice_tokens():
+    readme = Path("secrets.example/README.md").read_text(encoding="utf-8")
+    for name in ("api_service_token", "voice_live_token"):
+        stub = Path("secrets.example") / name
+        assert stub.is_file(), stub
+        content = stub.read_text(encoding="utf-8").strip()
+        assert content.startswith("dev-only-not-a-secret-"), (name, content)
+        assert name in readme, name

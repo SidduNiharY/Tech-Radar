@@ -14,6 +14,10 @@ RUN apt-get update \
         libssl3t64=3.5.10-1~deb13u1 \
         openssl-provider-legacy=3.5.10-1~deb13u1 \
         libzstd1=1.5.7+dfsg-1+deb13u1 \
+        libc-bin=2.41-12+deb13u6 \
+        libc6=2.41-12+deb13u6 \
+        login.defs=1:4.17.5-0+deb13u1 \
+        passwd=1:4.17.5-0+deb13u1 \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall --yes --no-input pip \
     && mkdir -p /app && chown 1000:1000 /app
@@ -60,6 +64,9 @@ RUN HF_HOME=/tmp/hf python /tmp/models-src/fetch_docling_models.py \
 FROM build AS worker-build
 RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag
 
+FROM build AS api-build
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra api
+
 FROM runtime AS migrate
 COPY --from=migrate-build /app /app
 COPY --chown=1000:1000 alembic.ini ./
@@ -79,6 +86,7 @@ USER 0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ffmpeg=7:7.1.6-0+deb13u1 \
+        libdbus-1-3=1.16.6-0+deb13u1 \
         libgssapi-krb5-2=1.21.3-5+deb13u2 \
         libk5crypto3=1.21.3-5+deb13u2 \
         libkrb5-3=1.21.3-5+deb13u2 \
@@ -100,3 +108,8 @@ COPY --from=worker-build /app /app
 ENV HF_HUB_OFFLINE=1 \
     LITELLM_LOCAL_MODEL_COST_MAP=True
 CMD ["procrastinate", "--app=techradar.worker.app.app", "worker", "--queues=llm,io,night,jarvis", "--concurrency=1"]
+
+FROM runtime AS api
+COPY --from=api-build /app /app
+USER 1000:1000
+CMD ["uvicorn", "techradar.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]

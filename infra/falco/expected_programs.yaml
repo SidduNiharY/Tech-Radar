@@ -1,7 +1,11 @@
 services:
+  api: [python, uvicorn]
+  api-voice: [python, uvicorn]
   bot: [python]
   fetcher: [python]
+  jarvis: [python, procrastinate]
   parser: [python, ffprobe, ffmpeg]
+  web: [node]
   worker: [python, procrastinate]
   worker-bulk: [python, procrastinate]
   clamav: [clamd, clamdscan]
@@ -16,6 +20,8 @@ internal_only:
   - migrate
   - jarvis
   - api
+  - api-voice
+  - web
   - postgres
   - ollama
   - voice-worker
@@ -26,8 +32,6 @@ root_start:
   - postgres
   - squid
   - ollama
-  - clamav
-  - clamav-update
 excluded_profiles:
   - ollama-pull
   - egress-probe

@@ -57,3 +57,19 @@ def test_rules_file_has_required_rules() -> None:
         )
         assert "condition" in rule, f"Missing condition for rule: {name}"
         assert "output" in rule, f"Missing output for rule: {name}"
+
+
+def test_web_and_jarvis_services_covered_by_peer_rule() -> None:
+    expected = yaml.safe_load(EXPECTED_PATH.read_text())
+    internal = set(expected.get("internal_only", []))
+    assert {"api", "api-voice", "jarvis", "web"} <= internal
+
+    rules_data = yaml.safe_load(RULES_PATH.read_text())
+    peer_rule = next(
+        item
+        for item in rules_data
+        if isinstance(item, dict) and item.get("rule") == "TR connection outside allowed peers"
+    )
+    cond = peer_rule["condition"]
+    for svc in ("api", "api-voice", "jarvis", "web"):
+        assert f'container.name startswith "techradar-{svc}"' in cond, svc

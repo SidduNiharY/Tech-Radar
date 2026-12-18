@@ -191,6 +191,9 @@ services:
     mem_limit: 3g
     cpus: "2.0"
     user: "1000:1000"
+    # Join the clamav group (gid 101) so parser can connect to mode-0660 clamd.sock.
+    group_add:
+      - "101"
     volumes:
       - ./data/raw:/data/raw:ro
       - ./data/library/originals:/data/library/originals:ro
@@ -199,7 +202,7 @@ services:
       - ./data/parse-jobs:/data/parse-jobs
       - ./data/clean:/data/clean
       - ./data/quarantine:/data/quarantine
-      - clamav-sock:/run/clamav
+      - clamav-run:/run/clamav
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
       interval: 10s
@@ -226,6 +229,8 @@ services:
       - ./data/vault:/data/vault
       - ./data/library-inbox:/data/library-inbox
       - ./data/library-packs:/data/library-packs
+      # Phase 4 Task 6c (SEC-57, D48): web library uploads dropped by api for worker intake.
+      - ./data/library-uploads:/data/library-uploads
       - ./data/library:/data/library
       # Held news copies: process.py lists them, retention unlinks expired ones (rw).
       - ./data/quarantine:/data/quarantine
@@ -298,12 +303,12 @@ services:
     network_mode: none
     mem_limit: 2g
     cpus: "1.0"
-    environment:
-      CLAMAV_NO_FRESHCLAMD: "true"
-      CLAMAV_NO_MILTERD: "true"
+    user: "100:101"
+    # Bypass upstream /init (which runs sh + chown on :ro db) and run clamd directly.
+    entrypoint: ["clamd", "--foreground"]
     volumes:
       - clamav-db:/var/lib/clamav:ro
-      - clamav-sock:/run/clamav
+      - clamav-run:/run/clamav
       - ./infra/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
     healthcheck:
       test: ["CMD", "clamdscan", "--ping", "10"]
@@ -317,6 +322,12 @@ services:
     image: clamav/clamav:1.4.6@sha256:cbc30de94b6e9b33ac14136ff45306cee02a1f9ae522394a3cc5b9215d1affe9
     mem_limit: 512m
     cpus: "0.5"
+    user: "100:101"
+    # Bypass upstream /init (which writes to read-only /run/clamav via sh) and run freshclam directly.
+    entrypoint: ["freshclam"]
+    tmpfs:
+      - /tmp
+      - /var/log/clamav:uid=100,gid=101,mode=0755
     networks:
       egress_internal:
         ipv4_address: 10.250.10.12
@@ -326,7 +337,7 @@ services:
     volumes:
       - clamav-db:/var/lib/clamav
       - ./infra/clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro
-    command: ["freshclam", "--foreground", "--daemon", "--checks=12"]
+    command: ["--foreground", "--daemon", "--checks=12"]
     restart: unless-stopped
 
   ollama:
@@ -456,14 +467,220 @@ services:
     # The image has no uv (see infra/docker/Dockerfile); run from the .venv.
     command: ["python", "evals/rag/run.py"]
 
+  # Phase 4: FastAPI backend on internal networks only (zero published ports, SEC-02/SEC-27/D20).
+  api:
+    <<: *hardened-baseline
+    profiles:
+      - web
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: api
+    mem_limit: 1g
+    cpus: "1.0"
+    user: "1000:1000"
+    networks:
+      - db
+      - llm
+      - web_internal
+    volumes:
+      - ./data/vault:/data/vault:ro
+      - /var/lib/techradar-alerter:/alerts:ro
+      # Phase 4 Task 6c (SEC-57, D48): raw web library uploads; worker's intake_library picks them up.
+      - ./data/library-uploads:/data/library-uploads
+      # Phase 4 Task 5b (SEC-56): confirmed quarantine.delete tickets unlink held files.
+      - ./data/quarantine:/data/quarantine
+      # Phase 6: read-only kept voice recordings and cached word pronunciations.
+      - ./data/voice/in:/data/voice/in:ro
+      - ./data/voice/words:/data/voice/words:ro
+      - ./infra/models/roles.yaml:/infra/models/roles.yaml:ro
+      - ./infra/models/approved.yaml:/infra/models/approved.yaml:ro
+    secrets:
+      - tr_app_password
+      - tr_ro_password
+      - api_service_token
+    environment:
+      TR_ENV: "${TR_ENV:-prod}"
+      TR_SECRETS_DIR: /run/secrets
+      TR_ALERT_LOG: /alerts/alerts.jsonl
+      TR_OWNER_LOGIN: "${TR_OWNER_LOGIN:-owner@local}"
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
+      TZ: Asia/Kolkata
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
 
+  # Phase 4: Next.js BFF listening only on loopback 127.0.0.1:3000 for Tailscale Serve (SEC-02).
+  web:
+    <<: *hardened-baseline
+    profiles:
+      - web
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    mem_limit: 512m
+    cpus: "1.0"
+    user: "1000:1000"
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=1000,gid=1000
+    networks:
+      - web_internal
+      - edge
+    ports:
+      - "127.0.0.1:3000:3000"
+    secrets:
+      - api_service_token
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      API_BASE_URL: "http://api:8000"
+      TR_API_URL: "http://api:8000"
+      TR_API_SERVICE_TOKEN_FILE: /run/secrets/api_service_token
+      OWNER_LOGIN: "${TR_OWNER_LOGIN:-}"
+      TR_OWNER_LOGIN: "${TR_OWNER_LOGIN:-}"
+      PUBLIC_ORIGIN: "${TR_PUBLIC_ORIGIN:-}"
+      TR_PUBLIC_ORIGIN: "${TR_PUBLIC_ORIGIN:-}"
+      ALLOWED_HOSTS: "${TR_ALLOWED_HOSTS:-127.0.0.1:3000,localhost:3000}"
+      TR_ALLOWED_HOSTS: "${TR_ALLOWED_HOSTS:-127.0.0.1:3000,localhost:3000}"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
 
+  # Phase 12 (SEC-27, D44): Jarvis voice API listening exclusively on a Unix socket (zero TCP ports).
+  api-voice:
+    <<: *hardened-baseline
+    profiles:
+      - jarvis
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: api
+    command:
+      [
+        "uvicorn",
+        "techradar.api.main:app",
+        "--uds",
+        "/run/techradar/api.sock",
+        "--no-proxy-headers",
+      ]
+    mem_limit: 512m
+    cpus: "1.0"
+    user: "1000:1000"
+    networks:
+      - db
+    volumes:
+      - api-sock:/run/techradar
+    secrets:
+      - tr_app_password
+      - tr_ro_password
+      - api_service_token
+    environment:
+      TR_ENV: "${TR_ENV:-prod}"
+      TR_SECRETS_DIR: /run/secrets
+      TR_OWNER_LOGIN: "${TR_OWNER_LOGIN:-owner@local}"
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
+      TZ: Asia/Kolkata
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect('/run/techradar/api.sock'); s.close()",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Phase 12: dedicated Jarvis worker on the jarvis queue (concurrency=1, rw vault only under jarvis/).
+  jarvis:
+    <<: *hardened-baseline
+    profiles:
+      - jarvis
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: worker
+    command:
+      [
+        "procrastinate",
+        "--app=techradar.worker.app.app",
+        "worker",
+        "--queues=jarvis",
+        "--concurrency=1",
+      ]
+    mem_limit: 2g
+    cpus: "1.0"
+    user: "1000:1000"
+    networks:
+      - db
+      - llm
+    volumes:
+      - ./data/vault:/data/vault:ro
+      - ./data/vault/jarvis:/data/vault/jarvis
+      - ./infra/models/roles.yaml:/infra/models/roles.yaml:ro
+    secrets:
+      - tr_app_password
+    environment:
+      TR_SECRETS_DIR: /run/secrets
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
+      TZ: Asia/Kolkata
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
 
 networks:
   db:
     internal: true
   llm:
     internal: true
+  web_internal:
+    internal: true
+  edge:
+    # Loopback-only host port publishing (127.0.0.1:3000) with outbound NAT disabled.
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
   egress_internal:
     internal: true
     # Fixed addresses: the alerter maps a Squid client IP to its service from
@@ -481,7 +698,18 @@ volumes:
   pgdata:
   ollama:
   clamav-db:
-  clamav-sock:
+  clamav-run:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=100,gid=101,mode=0750"
+  api-sock:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=1000,gid=1000,mode=0750"
 
 secrets:
   pg_superuser_password:
@@ -494,3 +722,5 @@ secrets:
     file: ./secrets/tr_ro_password
   telegram_bot_token:
     file: ./secrets/telegram_bot_token
+  api_service_token:
+    file: ./secrets/api_service_token

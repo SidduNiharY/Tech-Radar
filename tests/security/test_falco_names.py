@@ -32,7 +32,7 @@ def test_every_falco_service_prefix_names_a_real_container():
     prefixes = set(re.findall(r'container\.name startswith "([^"]+)"', text))
     assert "techradar-" in prefixes
     # Services planned for later phases have no container yet.
-    later = {"jarvis", "api", "voice-worker", "changedetection", "searxng", "zap"}
+    later = {"voice-worker", "changedetection", "searxng", "zap"}
     for prefix in prefixes:
         svc = prefix.removeprefix("techradar-")
         if svc in later:
@@ -74,6 +74,15 @@ def test_clamav_prefix_never_catches_the_updater():
             assert 'not container.name startswith "techradar-clamav-update"' in line, line
 
 
+def test_api_prefix_never_catches_api_voice():
+    # "techradar-api" is also a prefix of "techradar-api-voice-1", which has
+    # its own program list and Unix-socket-only contract.
+    rules = (ROOT / "infra/falco/techradar_rules.yaml").read_text(encoding="utf-8")
+    for line in rules.splitlines():
+        if 'startswith "techradar-api"' in line:
+            assert 'not container.name startswith "techradar-api-voice"' in line, line
+
+
 def test_write_rule_allowlist_is_narrow():
     text = (ROOT / "infra/falco/techradar_rules.yaml").read_text(encoding="utf-8")
     rules = yaml.safe_load(text)
@@ -86,7 +95,13 @@ def test_write_rule_allowlist_is_narrow():
         assert prefix.endswith("/"), prefix  # "/run" would also allow "/run-evil"
         assert not "/run/secrets/".startswith(prefix), prefix  # secrets stay watched
     # Service-only paths are allowed only for that service's containers.
-    for service, path in [("ollama", "/root/.ollama/"), ("squid", "/var/spool/squid/")]:
+    for service, path in [
+        ("ollama", "/root/.ollama/"),
+        ("squid", "/var/spool/squid/"),
+        ("clamav-update", "/var/log/clamav/"),
+        ("web", "/app/.next/cache/"),
+        ("api-voice", "/run/techradar/"),
+    ]:
         pattern = (
             rf'container\.name startswith "techradar-{service}" and'
             rf'\s+\(?[^)]*fd\.name startswith "{path}"'
@@ -142,6 +157,16 @@ def test_root_start_rule_matches_compose_exceptions():
     cond = _rule("TR new root process")["condition"]
     excepted_in_rule = set(re.findall(r'container\.name startswith "techradar-([^"]+)"', cond))
     assert excepted_in_rule == want
+
+
+def test_clamav_and_updater_not_excepted_from_root_process_rule():
+    expected = yaml.safe_load((ROOT / "infra/falco/expected_programs.yaml").read_text("utf-8"))
+    exceptions = yaml.safe_load((ROOT / "infra/policy/compose_exceptions.yaml").read_text("utf-8"))
+    cond = _rule("TR new root process")["condition"]
+    for svc in ("clamav", "clamav-update"):
+        assert svc not in expected.get("root_start", [])
+        assert svc not in exceptions.get("root_start", {})
+    assert "techradar-clamav" not in cond
 
 
 def test_container_rules_skip_docker_runtime_setup():
