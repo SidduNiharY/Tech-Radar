@@ -252,7 +252,11 @@ async def intake_library(settings: Settings, deps: IndexDeps) -> list[int]:
 
         ids = await plan_library_intake(
             session,
-            [(deps.library_inbox, "library"), (settings.library_packs_dir, "pack")],
+            [
+                (deps.library_inbox, "library"),
+                (settings.data_dir / "library-uploads", "library"),
+                (settings.library_packs_dir, "pack"),
+            ],
             deps.library_dir,
             time.time(),
             load_limits(limits_path),
