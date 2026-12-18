@@ -230,6 +230,8 @@ services:
       - ./data/raw:/data/raw
       - ./data/parse-jobs:/data/parse-jobs
       - ./data/vault:/data/vault
+      # Feedback snapshots written by vault_edits_job on read-only root (rw).
+      - ./data/generated-snapshots:/data/generated-snapshots
       - ./data/library-inbox:/data/library-inbox
       - ./data/library-packs:/data/library-packs
       # Phase 4 Task 6c (SEC-57, D48): web library uploads dropped by api for worker intake.

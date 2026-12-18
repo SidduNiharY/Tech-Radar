@@ -41,12 +41,12 @@ security:
 	gitleaks git --redact --no-banner .
 	osv-scanner scan source -L uv.lock
 	trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml .
-	hadolint infra/docker/Dockerfile infra/postgres/Dockerfile
+	hadolint infra/docker/Dockerfile infra/postgres/Dockerfile apps/web/Dockerfile
 	shellcheck $(SHELL_SCRIPTS)
 	@echo "All security policy gates passed."
 
 security-images:
-	for img in $(IMAGES); do trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$$img" || exit 1; done
+	set -euo pipefail; mkdir -p "$(CURDIR)/.trivy-tmp"; trap 'rm -rf "$(CURDIR)/.trivy-tmp"' EXIT; for img in $(IMAGES); do TMPDIR="$(CURDIR)/.trivy-tmp" trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$$img"; done
 
 simulate-1:
 	bash security/simulate/phase1.sh

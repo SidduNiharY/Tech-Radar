@@ -108,7 +108,7 @@ jobs:
             https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64
           echo "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  /tmp/hadolint" | sha256sum --check --quiet
           chmod +x /tmp/hadolint
-          /tmp/hadolint infra/docker/Dockerfile infra/postgres/Dockerfile
+          /tmp/hadolint infra/docker/Dockerfile infra/postgres/Dockerfile apps/web/Dockerfile
 
   osv:
     name: Dependency Vulnerability Scan

@@ -525,3 +525,21 @@ def test_bot_uses_least_privilege_tr_bot_secret_without_blocking_postgres(compos
 
     top_secrets = compose_data["secrets"]
     assert top_secrets["tr_bot_password"] == {"file": "./secrets/tr_bot_password"}
+
+
+def test_worker_mounts_generated_snapshots_rw_exclusively(compose_data):
+    # vault_edits_job persists generated-note baselines under /data/generated-snapshots
+    # on a read-only root filesystem; only worker needs this mount, never /data wholesale.
+    holders = {
+        name
+        for name, svc in compose_data["services"].items()
+        if any(str(v).split(":")[1] == "/data/generated-snapshots" for v in svc.get("volumes", []))
+    }
+    assert holders == {"worker"}
+
+    worker = compose_data["services"]["worker"]
+    rw, ro = _mounts(worker)
+    assert "/data/generated-snapshots" in rw
+    assert "/data/generated-snapshots" not in ro
+    assert "/data" not in rw
+    assert "./data/generated-snapshots:/data/generated-snapshots" in worker["volumes"]
