@@ -17,6 +17,7 @@ const nextConfig = {
     unoptimized: true,
   },
   experimental: {
+    turbopackPluginRuntimeStrategy: "workerThreads",
     serverActions: {
       allowedOrigins,
     },

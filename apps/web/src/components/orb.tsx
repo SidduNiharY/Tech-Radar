@@ -101,21 +101,8 @@ export function Orb({
   const ringRadius = 42;
   const reactiveScale = 1 + clampedAudio * 0.35;
 
-  return (
-    <button
-      type="button"
-      role="button"
-      aria-label={label}
-      onClick={onClick}
-      style={{
-        width: `${size}px`,
-        height: `${size}px`,
-      }}
-      className={clsx(
-        "relative flex items-center justify-center rounded-full p-0 transition-transform duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:ring-offset-2 focus:ring-offset-zinc-950 cursor-pointer select-none",
-        className
-      )}
-    >
+  const inner = (
+    <>
       {/* Outer Audio Frequency Rings */}
       <svg
         className={clsx(
@@ -192,6 +179,42 @@ export function Orb({
 
       {/* Screen Reader Announcement */}
       <span className="sr-only">Jarvis Voice Assistant ({state})</span>
+    </>
+  );
+
+  const sharedStyle = {
+    width: `${size}px`,
+    height: `${size}px`,
+  };
+
+  if (!onClick) {
+    return (
+      <span
+        role="img"
+        aria-label={label}
+        style={sharedStyle}
+        className={clsx(
+          "relative inline-flex items-center justify-center rounded-full p-0 transition-transform duration-300 select-none",
+          className
+        )}
+      >
+        {inner}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      style={sharedStyle}
+      className={clsx(
+        "relative flex items-center justify-center rounded-full p-0 transition-transform duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:ring-offset-2 focus:ring-offset-zinc-950 cursor-pointer select-none",
+        className
+      )}
+    >
+      {inner}
     </button>
   );
 }

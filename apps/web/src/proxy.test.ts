@@ -123,6 +123,10 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
 
     const nonce = postRes.headers.get("x-nonce");
     expect(nonce).toBeTruthy();
+    expect(postRes.headers.get("x-middleware-request-x-nonce")).toBe(nonce);
+    expect(postRes.headers.get("x-middleware-request-content-security-policy")).toContain(
+      `'nonce-${nonce}'`
+    );
     expect(postRes.headers.get("Content-Security-Policy")).toBe(
       `default-src 'self'; script-src 'self' 'nonce-${nonce}' 'strict-dynamic'; ` +
         `style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; ` +

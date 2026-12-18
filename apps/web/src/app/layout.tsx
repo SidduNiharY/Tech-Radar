@@ -1,9 +1,14 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import React from "react";
 import "./globals.css";
 import { Nav } from "@/components/nav";
 import { Orb } from "@/components/orb";
+
+// Dynamic rendering ensures Next.js attaches the per-request CSP nonce from proxy.ts
+// to all framework hydration <script> tags on every page load (SEC-28).
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "TechRadar Brain",
@@ -15,13 +20,17 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
-}): React.JSX.Element {
+}): Promise<React.JSX.Element> {
+  // Reading x-nonce guarantees dynamic rendering with per-request CSP nonce propagation.
+  const requestHeaders = await headers();
+  const nonce = requestHeaders.get("x-nonce") ?? undefined;
+
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" data-csp-nonce={nonce ? "active" : undefined}>
       <body className="flex min-h-screen flex-col overflow-x-hidden bg-[#09090b] text-[#f4f4f5] antialiased selection:bg-emerald-500/30 selection:text-emerald-200 md:flex-row">
         <Nav />
 

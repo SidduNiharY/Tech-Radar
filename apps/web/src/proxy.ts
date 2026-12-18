@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
+  buildCsp,
   csrfOk,
   generateNonce,
   isAllowedHost,
@@ -72,9 +73,11 @@ export function proxy(
     }
   }
 
-  // 4. Forward x-nonce to Server Components and attach all security headers
+  // 4. Forward x-nonce and Content-Security-Policy to Server Components so Next.js attaches
+  //    the per-request nonce to every SSR hydration <script> tag, and attach all security headers.
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("content-security-policy", buildCsp(nonce));
   if (devBypass && !requestHeaders.get("tailscale-user-login")) {
     requestHeaders.set("tailscale-user-login", ownerLogin || "dev@local");
   }
