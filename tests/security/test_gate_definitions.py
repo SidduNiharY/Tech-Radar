@@ -5,6 +5,7 @@ files, gate-1 skipped the db, egress, restore, host and attack checks, and
 gates 3, 4 and 5 did not include the earlier gates.
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -16,6 +17,29 @@ ROOT = Path(__file__).resolve().parents[2]
 def dry_run(target: str) -> str:
     r = subprocess.run(["make", "-n", target], cwd=ROOT, capture_output=True, text=True, check=True)
     return r.stdout
+
+
+def _split_dry_run_lines(out: str) -> tuple[list[str], list[str]]:
+    """Split `make -n` output into (executable_command_lines, echo_lines)."""
+    exec_lines: list[str] = []
+    echo_lines: list[str] = []
+    for raw in out.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if re.match(r"^@?echo\b", line):
+            echo_lines.append(line)
+        else:
+            exec_lines.append(line)
+    return exec_lines, echo_lines
+
+
+def _has_exec_command(exec_lines: list[str], marker: str) -> bool:
+    if marker.startswith("tests/"):
+        return any(re.search(r"\bpytest\b", line) and marker in line.split() for line in exec_lines)
+    if marker == "lint-imports":
+        return any(re.search(r"\blint-imports\b", line) for line in exec_lines)
+    return any(marker in line for line in exec_lines)
 
 
 @pytest.mark.parametrize(
@@ -72,11 +96,31 @@ def test_gate1_runs_the_plan_checks(needle: str):
     ],
 )
 def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
-    assert earlier_marker in dry_run(gate)
+    exec_lines, _ = _split_dry_run_lines(dry_run(gate))
+    assert _has_exec_command(exec_lines, earlier_marker), (
+        f"{gate} does not execute '{earlier_marker}' on a pytest command line"
+    )
+
+
+def test_exec_matcher_rejects_echo_and_comment_lines():
+    fake = "\n".join(
+        [
+            "# pytest tests/api",
+            'echo "pytest tests/api"',
+            '@echo "WAITING: lint-imports"',
+        ]
+    )
+    exec_lines, echo_lines = _split_dry_run_lines(fake)
+    assert not _has_exec_command(exec_lines, "tests/api")
+    assert not _has_exec_command(exec_lines, "lint-imports")
+    assert any("WAITING:" in line for line in echo_lines)
+
+
+SIGN_OFF_REMINDER = "Sign docs/security/gates.md only when every WAITING item above has passed."
 
 
 @pytest.mark.parametrize(
-    ("gate", "required_markers"),
+    ("gate", "exec_markers", "waiting_markers"),
     [
         (
             "gate-3",
@@ -85,8 +129,10 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
                 "tests/practice",
                 "tests/exams/test_watcher.py",
                 "tests/bot",
+            ],
+            [
                 "WAITING:",
-                "Sign docs/security/gates.md only when every WAITING item above has passed.",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -94,10 +140,13 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
             [
                 "tests/api",
                 "tests/test_tickets.py",
+            ],
+            [
                 "Playwright",
                 "OWASP ZAP",
                 "axe",
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -106,8 +155,11 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
                 "tests/planner",
                 "tests/ops",
                 "tests/e2e/test_catch_up.py",
+            ],
+            [
                 "30-hour catch-up",
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -115,8 +167,11 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
             [
                 "tests/voice",
                 "tests/english",
+            ],
+            [
                 "check_model_files.py",
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -124,8 +179,11 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
             [
                 "tests/world",
                 "tests/night",
+            ],
+            [
                 "SearXNG",
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -133,7 +191,10 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
             [
                 "lint-imports",
                 "tests/exams",
+            ],
+            [
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -141,8 +202,11 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
             [
                 "tests/group",
                 "tests/voice_live",
+            ],
+            [
                 "nmap -sU",
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -151,7 +215,10 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
                 "tests/models",
                 "tests/mcp",
                 "tests/digest",
+            ],
+            [
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -159,7 +226,10 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
             [
                 "tests/feedback",
                 "tests/profile",
+            ],
+            [
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
         (
@@ -167,16 +237,27 @@ def test_later_gates_include_the_earlier_ones(gate: str, earlier_marker: str):
             [
                 "lint-imports",
                 "tests/jarvis",
+            ],
+            [
                 "68 security controls",
                 "WAITING:",
+                SIGN_OFF_REMINDER,
             ],
         ),
     ],
 )
-def test_gates_3_to_12_run_phase_checks_and_honest_waiting(gate: str, required_markers: list[str]):
-    out = dry_run(gate)
-    for marker in required_markers:
-        assert marker in out, f"{gate} missing '{marker}'"
+def test_gates_3_to_12_run_phase_checks_and_honest_waiting(
+    gate: str, exec_markers: list[str], waiting_markers: list[str]
+):
+    exec_lines, echo_lines = _split_dry_run_lines(dry_run(gate))
+    for marker in exec_markers:
+        assert _has_exec_command(exec_lines, marker), (
+            f"{gate} missing executable command for '{marker}'"
+        )
+    for marker in waiting_markers:
+        assert any(marker in line for line in echo_lines), (
+            f"{gate} missing echo/printed marker '{marker}'"
+        )
 
 
 @pytest.mark.parametrize(
