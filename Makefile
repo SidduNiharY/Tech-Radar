@@ -6,7 +6,7 @@ UV_RUN := UV_PYTHON=$(UV_PYTHON) $(UV) run --no-sync
 SEMGREP := $(UV) tool run --from semgrep==1.184.0 semgrep
 SHELL_SCRIPTS := $(shell git ls-files '*.sh')
 # Images built from this repo that Trivy scans.
-IMAGES := techradar-bot techradar-migrate techradar-postgres techradar-fetcher techradar-parser techradar-worker
+IMAGES := techradar-bot techradar-migrate techradar-postgres techradar-fetcher techradar-parser techradar-worker techradar-worker-bulk techradar-api techradar-web
 
 .PHONY: all lint format test test-db test-egress security security-images simulate-1 simulate-2 simulate-2c fixtures-2c guard-eval redteam-live gate-1-mac gate-2-mac gate-2b-mac gate-2c-mac gate-3-mac gate-4-mac gate-5-mac gate-6-mac gate-7-mac gate-8-mac gate-9-mac gate-10-mac gate-11-mac gate-12-mac gate-1 gate-2 rag-eval gate-2b gate-2c gate-3 gate-4 gate-5 gate-6 gate-7 gate-8 gate-9 gate-10 gate-11 gate-12 pull-approved
 

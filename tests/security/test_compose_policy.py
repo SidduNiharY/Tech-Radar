@@ -543,3 +543,34 @@ def test_worker_mounts_generated_snapshots_rw_exclusively(compose_data):
     assert "/data/generated-snapshots" not in ro
     assert "/data" not in rw
     assert "./data/generated-snapshots:/data/generated-snapshots" in worker["volumes"]
+
+
+def test_python_services_define_telegram_owner_chat_id(compose_data):
+    # Settings() requires TR_TELEGRAM_OWNER_CHAT_ID on startup; omitting it on any
+    # Python service causes get_settings() crash-loops (caught by live simulate-2).
+    python_services = (
+        "migrate",
+        "bot",
+        "fetcher",
+        "parser",
+        "worker",
+        "worker-bulk",
+        "api",
+        "api-voice",
+        "jarvis",
+    )
+    for name in python_services:
+        env = compose_data["services"][name].get("environment") or {}
+        if isinstance(env, list):
+            has_value = any(
+                isinstance(entry, str)
+                and entry.startswith("TR_TELEGRAM_OWNER_CHAT_ID=")
+                and bool(entry.split("=", 1)[1].strip())
+                for entry in env
+            )
+        else:
+            has_value = bool(str(env.get("TR_TELEGRAM_OWNER_CHAT_ID") or "").strip())
+        assert has_value, (
+            f"{name} must define a non-empty TR_TELEGRAM_OWNER_CHAT_ID to avoid "
+            "get_settings() crash-loop"
+        )

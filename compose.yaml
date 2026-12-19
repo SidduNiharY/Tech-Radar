@@ -168,6 +168,7 @@ services:
       - tr_app_password
     environment:
       TR_SECRETS_DIR: /run/secrets
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
       HTTP_PROXY: "http://squid:3128"
       HTTPS_PROXY: "http://squid:3128"
     healthcheck:
@@ -206,6 +207,8 @@ services:
       - ./data/clean:/data/clean
       - ./data/quarantine:/data/quarantine
       - clamav-run:/run/clamav
+    environment:
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
       interval: 10s
@@ -254,6 +257,7 @@ services:
       - tr_app_password
     environment:
       TR_SECRETS_DIR: /run/secrets
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
       TZ: Asia/Kolkata
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
     healthcheck:
@@ -291,6 +295,7 @@ services:
       - tr_app_password
     environment:
       TR_SECRETS_DIR: /run/secrets
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
       TZ: Asia/Kolkata
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
     healthcheck:

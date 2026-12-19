@@ -298,7 +298,7 @@ def test_makefile_has_no_mac_only_paths():
     assert "/opt/homebrew" not in (ROOT / "Makefile").read_text(encoding="utf-8")
 
 
-def test_security_images_scans_all_six_repo_images():
+def test_security_images_scans_all_nine_repo_images():
     out = dry_run("security-images")
     for img in (
         "techradar-bot",
@@ -307,6 +307,9 @@ def test_security_images_scans_all_six_repo_images():
         "techradar-fetcher",
         "techradar-parser",
         "techradar-worker",
+        "techradar-worker-bulk",
+        "techradar-api",
+        "techradar-web",
     ):
         assert img in out, img
 
