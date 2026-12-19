@@ -50,6 +50,19 @@ async def bot_conn(db_settings: Settings):
     await engine.dispose()
 
 
+@pytest.fixture
+async def bot_tx(db_settings: Settings):
+    """Transactional tr_bot connection rolled back on exit so test rows never leak."""
+    engine = make_engine("bot", db_settings)
+    async with engine.connect() as conn:
+        trans = await conn.begin()
+        try:
+            yield conn
+        finally:
+            await trans.rollback()
+    await engine.dispose()
+
+
 async def test_app_can_insert_audit_event(app_conn):
     await app_conn.execute(
         text("INSERT INTO audit_log(actor, action, detail) VALUES ('test','ping','{}')")
@@ -78,13 +91,13 @@ async def test_vector_extension_installed(ro_conn):
     assert result.scalar() == 1
 
 
-async def test_bot_can_write_allowed_tables_and_defer_procrastinate_job(bot_conn):
-    res = await bot_conn.execute(
+async def test_bot_can_write_allowed_tables_and_defer_procrastinate_job(bot_tx):
+    res = await bot_tx.execute(
         text("INSERT INTO action_log(kind, target) VALUES ('open', 'test:tr_bot') RETURNING id")
     )
     assert res.scalar_one() > 0
 
-    job_res = await bot_conn.execute(
+    job_res = await bot_tx.execute(
         text(
             "SELECT unnest(procrastinate_defer_jobs_v1("
             "ARRAY[ROW('io', 'test_tr_bot_noop', 0, NULL, NULL, '{}'::jsonb, NULL)"
