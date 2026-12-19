@@ -57,15 +57,20 @@ require_service() {
 }
 
 queue_job() {
+    # The attack payload arrives on stdin. The Python code must be passed with
+    # -c, never as a stdin heredoc script: a heredoc replaces fd 0, so the
+    # payload read would always be empty (b"") instead of the piped attack
+    # bytes (caught live on the TUF, PR #12).
     local ext="$1"
     local kind="$2"
     local url="$3"
-    python3 - "$RAW_DIR" "$JOBS_DIR" "$ext" "$kind" "$url" <<'PYEOF'
+    python3 -c '
 import hashlib, json, os, sys, uuid
 from pathlib import Path
 
 raw_dir, jobs_dir, ext, kind, url = sys.argv[1:6]
 data = sys.stdin.buffer.read()
+assert data, "empty payload"
 digest = hashlib.sha256(data).hexdigest()
 raw_name = f"{digest}.{ext}"
 job_id = uuid.uuid4().hex
@@ -85,7 +90,7 @@ job = {
     "raw_item_id": None,
     "origin": "fetch",
     "purpose": "news",
-}
+    }
 job_path = Path(jobs_dir) / f"{job_id}.job.json"
 job_tmp = Path(jobs_dir) / f".{job_id}.job.tmp"
 job_tmp.write_text(json.dumps(job), encoding="utf-8")
@@ -93,7 +98,7 @@ os.chmod(job_tmp, 0o644)
 job_tmp.replace(job_path)
 
 print(f"{job_id}:{raw_name}")
-PYEOF
+' "$RAW_DIR" "$JOBS_DIR" "$ext" "$kind" "$url"
 }
 
 wait_for_result() {

@@ -121,7 +121,6 @@ def upgrade() -> None:
         "DO $$",
         "DECLARE",
         "    seq_name text;",
-        "    tbl text;",
         "BEGIN",
         "    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tr_bot') THEN",
         f"        REVOKE ALL ON ALL TABLES IN SCHEMA {SCHEMA} FROM tr_bot;",
@@ -132,17 +131,27 @@ def upgrade() -> None:
         for table in tables:
             lines.append(f"        GRANT {privs} ON {SCHEMA}.{table} TO tr_bot;")
 
-    # Grant sequence privileges ONLY for tables where tr_bot holds INSERT.
+    # Grant sequence privileges ONLY for sequences owned by tables where tr_bot holds INSERT.
+    # Enumerate via pg_depend (both SERIAL 'a' and IDENTITY 'i') so tables with natural PKs
+    # and no 'id' column (e.g. checkins, weights, style_profiles) are skipped without error.
     quoted_insert_tables = ", ".join(f"'{t}'" for t in INSERT_TABLES)
     lines.extend(
         [
-            f"        FOREACH tbl IN ARRAY ARRAY[{quoted_insert_tables}] LOOP",
-            f"            seq_name := pg_get_serial_sequence('{SCHEMA}.' || tbl, 'id');",
-            "            IF seq_name IS NOT NULL THEN",
-            "                EXECUTE format(",
-            "                    'GRANT USAGE, SELECT ON SEQUENCE %s TO tr_bot', seq_name",
-            "                );",
-            "            END IF;",
+            "        FOR seq_name IN",
+            "            SELECT DISTINCT",
+            "                quote_ident(ns.nspname) || '.' || quote_ident(seq.relname)",
+            "            FROM pg_class tbl",
+            "            JOIN pg_namespace tns ON tns.oid = tbl.relnamespace",
+            "            JOIN pg_depend dep",
+            "                ON dep.refobjid = tbl.oid AND dep.deptype IN ('a', 'i')",
+            "            JOIN pg_class seq ON seq.oid = dep.objid AND seq.relkind = 'S'",
+            "            JOIN pg_namespace ns ON ns.oid = seq.relnamespace",
+            f"            WHERE tns.nspname = '{SCHEMA}'",
+            f"              AND tbl.relname = ANY(ARRAY[{quoted_insert_tables}])",
+            "        LOOP",
+            "            EXECUTE format(",
+            "                'GRANT USAGE, SELECT ON SEQUENCE %s TO tr_bot', seq_name",
+            "            );",
             "        END LOOP;",
             f"        IF to_regprocedure('{_DEFER_FN}') IS NOT NULL THEN",
             f"            GRANT EXECUTE ON FUNCTION {_DEFER_FN} TO tr_bot;",

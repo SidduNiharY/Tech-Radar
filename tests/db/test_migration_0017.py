@@ -95,8 +95,13 @@ def test_migration_0017_upgrade_sql_is_guarded_idempotent_and_enforces_sec50(mon
     assert "GRANT SELECT, INSERT, UPDATE, DELETE ON techradar.study_groups TO tr_bot;" in combined
     assert "GRANT SELECT, INSERT, UPDATE, DELETE ON techradar.story_drafts TO tr_bot;" in combined
 
-    # Sequence grants only via pg_get_serial_sequence for INSERT tables (never ALL SEQUENCES).
-    assert "pg_get_serial_sequence('techradar.' || tbl, 'id')" in combined
+    # Sequence grants ONLY via pg_depend for INSERT tables (never ALL SEQUENCES, and never
+    # assuming an 'id' column via pg_get_serial_sequence which crashes on natural-PK tables).
+    assert "pg_get_serial_sequence" not in combined
+    assert "JOIN pg_depend dep" in combined
+    assert "dep.refobjid = tbl.oid AND dep.deptype IN ('a', 'i')" in combined
+    assert "seq.relkind = 'S'" in combined
+    assert "tbl.relname = ANY(ARRAY[" in combined
     assert "GRANT USAGE, SELECT ON ALL SEQUENCES" not in upper
 
     # Procrastinate defer function grant.
@@ -150,3 +155,38 @@ def test_postgres_init_provisions_tr_bot_without_broadening_default_privileges()
     assert "TO tr_bot" not in "\n".join(
         ln for ln in init_sh.splitlines() if "ALTER DEFAULT PRIVILEGES" in ln
     )
+
+
+def test_migration_0017_handles_insert_tables_without_id_column(monkeypatch) -> None:
+    """INSERT_TABLES includes natural-PK tables without an 'id' column; 0017 must not crash."""
+    rev = _script_dir().get_revision("0017_add_tr_bot_role")
+    assert rev is not None
+    mod = rev.module
+
+    orm_by_name = {t.name: t for t in Base.metadata.tables.values()}
+    without_id = sorted(
+        tbl
+        for tbl in mod.INSERT_TABLES
+        if tbl in orm_by_name and "id" not in orm_by_name[tbl].columns
+    )
+    # Caught live on jarvis Postgres: these natural-PK tables have no 'id' column.
+    assert {
+        "checkins",
+        "group_answers",
+        "group_members",
+        "group_polls",
+        "style_profiles",
+        "voice_notices",
+        "weights",
+    } <= set(without_id)
+
+    executed: list[str] = []
+    monkeypatch.setattr(mod.op, "execute", lambda sql, *a, **kw: executed.append(str(sql)))
+    mod.upgrade()
+    mod.downgrade()
+    combined = "\n".join(executed)
+
+    # Never call pg_get_serial_sequence(..., 'id') which raises UndefinedColumn on non-id tables.
+    assert "pg_get_serial_sequence" not in combined
+    for tbl in without_id:
+        assert f"'{tbl}'" in combined
