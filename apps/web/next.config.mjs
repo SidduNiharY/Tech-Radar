@@ -17,6 +17,7 @@ const nextConfig = {
     unoptimized: true,
   },
   experimental: {
+    proxyClientMaxBodySize: "300mb",
     turbopackPluginRuntimeStrategy: "workerThreads",
     serverActions: {
       allowedOrigins,

@@ -97,14 +97,24 @@ export default function LibraryPage(): React.JSX.Element {
 
   const handleFileUpload = async (file: File | null) => {
     if (!file || uploading) return;
+    if (file.size === 0) {
+      setUploadMsg({ ok: false, text: "File is empty." });
+      return;
+    }
+    if (file.size > 300 * 1024 * 1024) {
+      setUploadMsg({ ok: false, text: "File exceeds 300 MB upload limit." });
+      return;
+    }
     setUploading(true);
     setUploadMsg(null);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
       const res = await apiFetch<UploadResponse>("/api/library/uploads", {
         method: "POST",
-        rawBody: formData,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-TR-Filename": encodeURIComponent(file.name || "upload.pdf"),
+        },
+        rawBody: file,
       });
       const savedName = res.name || file.name;
       setUploadMsg({
@@ -156,6 +166,8 @@ export default function LibraryPage(): React.JSX.Element {
             <span>{uploading ? "Uploading..." : "Choose File"}</span>
             <input
               type="file"
+              aria-label="Add file"
+              accept=".pdf,.docx,.epub,.mp4,.mp3,.txt"
               disabled={uploading}
               onChange={(e) => {
                 const f = e.target.files?.[0] ?? null;
