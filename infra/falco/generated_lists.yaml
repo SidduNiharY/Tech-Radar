@@ -7,6 +7,9 @@
 - list: tr_bot_programs
   items: [python]
 
+- list: tr_changedetection_programs
+  items: [python, python3]
+
 - list: tr_clamav_programs
   items: [clamd, clamdscan]
 
@@ -16,8 +19,14 @@
 - list: tr_fetcher_programs
   items: [python]
 
+- list: tr_gpu-stats_programs
+  items: [python]
+
 - list: tr_jarvis_programs
   items: [python, procrastinate]
+
+- list: tr_languagetool_programs
+  items: [java]
 
 - list: tr_migrate_programs
   items: [alembic, python]
@@ -25,14 +34,26 @@
 - list: tr_ollama_programs
   items: [ollama]
 
+- list: tr_ollama-guard_programs
+  items: [python]
+
 - list: tr_parser_programs
   items: [python, ffprobe, ffmpeg]
 
 - list: tr_postgres_programs
   items: [postgres, pg_isready, pg_dump, pg_restore, psql]
 
+- list: tr_searxng_programs
+  items: [python, python3, granian]
+
 - list: tr_squid_programs
   items: [squid, log_file_daemon]
+
+- list: tr_voice-live_programs
+  items: [python]
+
+- list: tr_voice-worker_programs
+  items: [python, procrastinate, ffmpeg, ffprobe]
 
 - list: tr_web_programs
   items: [node]

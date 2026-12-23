@@ -2,18 +2,25 @@ services:
   api: [python, uvicorn]
   api-voice: [python, uvicorn]
   bot: [python]
+  changedetection: [python, python3]
+  clamav: [clamd, clamdscan]
+  clamav-update: [freshclam]
   fetcher: [python]
+  gpu-stats: [python]
   jarvis: [python, procrastinate]
+  languagetool: [java]
+  migrate: [alembic, python]
+  ollama: [ollama]
+  ollama-guard: [python]
   parser: [python, ffprobe, ffmpeg]
+  postgres: [postgres, pg_isready, pg_dump, pg_restore, psql]
+  searxng: [python, python3, granian]
+  squid: [squid, log_file_daemon]
+  voice-live: [python]
+  voice-worker: [python, procrastinate, ffmpeg, ffprobe]
   web: [node]
   worker: [python, procrastinate]
   worker-bulk: [python, procrastinate]
-  clamav: [clamd, clamdscan]
-  clamav-update: [freshclam]
-  migrate: [alembic, python]
-  postgres: [postgres, pg_isready, pg_dump, pg_restore, psql]
-  squid: [squid, log_file_daemon]
-  ollama: [ollama]
 internal_only:
   - worker
   - worker-bulk
@@ -24,7 +31,11 @@ internal_only:
   - web
   - postgres
   - ollama
+  - ollama-guard
   - voice-worker
+  - languagetool
+  - gpu-stats
+  - voice-live
 no_network:
   - parser
   - clamav

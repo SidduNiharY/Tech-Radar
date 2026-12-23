@@ -67,6 +67,15 @@ RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen -
 FROM build AS api-build
 RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra api
 
+FROM build AS voice-worker-build
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag --extra voice
+
+FROM build AS voice-live-build
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra voice-live
+
+FROM build AS gpu-stats-build
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra gpu-stats
+
 FROM runtime AS migrate
 COPY --from=migrate-build /app /app
 COPY --chown=1000:1000 alembic.ini ./
@@ -116,3 +125,40 @@ FROM runtime AS api
 COPY --from=api-build /app /app
 USER 1000:1000
 CMD ["uvicorn", "techradar.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+
+FROM runtime AS voice-worker
+# ffmpeg/ffprobe for voice note Ogg probing and 16 kHz PCM decoding (SEC-57),
+# pinned to the same verified Debian 13 security-fix versions as parser.
+USER 0
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ffmpeg=7:7.1.6-0+deb13u1 \
+        libdbus-1-3=1.16.6-0+deb13u1 \
+        libgssapi-krb5-2=1.21.3-5+deb13u2 \
+        libk5crypto3=1.21.3-5+deb13u2 \
+        libkrb5-3=1.21.3-5+deb13u2 \
+        libkrb5support0=1.21.3-5+deb13u2 \
+    && rm -rf /var/lib/apt/lists/*
+USER 1000:1000
+COPY --from=voice-worker-build /app /app
+COPY --chown=1000:1000 infra/models/voice.yaml ./infra/models/voice.yaml
+ENV HF_HUB_OFFLINE=1 \
+    LITELLM_LOCAL_MODEL_COST_MAP=True
+CMD ["procrastinate", "--app=techradar.worker.app.app", "worker", "--queues=voice", "--concurrency=1"]
+
+FROM runtime AS voice-live
+COPY --from=voice-live-build /app /app
+COPY --chown=1000:1000 infra/models/voice.yaml ./infra/models/voice.yaml
+ENV HF_HUB_OFFLINE=1
+USER 1000:1000
+CMD ["python", "-m", "techradar.voice_live.server"]
+
+FROM runtime AS gpu-stats
+COPY --from=gpu-stats-build /app /app
+USER 1000:1000
+CMD ["python", "-m", "techradar.models.gpu_stats"]
+
+FROM runtime AS ollama-guard
+COPY --from=migrate-build /app /app
+USER 1000:1000
+CMD ["python", "-m", "techradar.ops.ollama_guard"]

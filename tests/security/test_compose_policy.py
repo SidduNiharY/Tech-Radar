@@ -140,11 +140,17 @@ def _is_internet_network(cfg: dict | None) -> bool:
     )
 
 
-def test_only_allowed_services_on_internet_networks(compose_data):
+def test_only_allowed_services_on_internet_networks(compose_data, exceptions_data):
     open_nets = {
         n for n, cfg in compose_data.get("networks", {}).items() if _is_internet_network(cfg)
     }
+    host_net_exceptions = set(exceptions_data.get("host_network", {}))
     for name, svc in compose_data.get("services", {}).items():
+        if svc.get("network_mode") == "host":
+            assert name in host_net_exceptions and host_net_exceptions == {"voice-live"}, (
+                f"{name} cannot use host network"
+            )
+            continue
         if set(svc.get("networks", [])) & open_nets or (
             not svc.get("networks") and svc.get("network_mode") != "none"
         ):
@@ -311,15 +317,31 @@ def test_owner_drop_folder_is_only_where_the_code_uses_it(compose_data):
 
 
 def test_voice_audio_is_only_where_the_code_uses_it(compose_data):
-    # Phase 6: the bot writes voice/in only; the worker's cleanup_voice_job deletes recordings
-    # and spoken replies after 24 hours; the API streams kept recordings and word drills :ro.
+    # Phase 6 & Phase 9: the bot writes voice/in only; voice-worker analyses recordings and live
+    # sessions; the worker's cleanup_voice_job deletes recordings and spoken replies after 24 hours;
+    # the API streams kept recordings and word drills :ro; voice-live writes /data/voice-live only.
     # The parser and every other service never see them.
-    holders = {
+    voice_holders = {
         name
         for name, svc in compose_data["services"].items()
-        if any(str(v).split(":")[1].startswith("/data/voice") for v in svc.get("volumes", []))
+        if any(
+            str(v).split(":")[1] == "/data/voice" or str(v).split(":")[1].startswith("/data/voice/")
+            for v in svc.get("volumes", [])
+        )
     }
-    assert holders == {"api", "bot", "worker"}
+    assert voice_holders == {"api", "bot", "worker", "voice-worker"}
+
+    live_holders = {
+        name
+        for name, svc in compose_data["services"].items()
+        if any(
+            str(v).split(":")[1] == "/data/voice-live"
+            or str(v).split(":")[1].startswith("/data/voice-live/")
+            for v in svc.get("volumes", [])
+        )
+    }
+    assert live_holders == {"voice-worker", "voice-live"}
+
     bot_rw, _ = _mounts(compose_data["services"]["bot"])
     assert {p for p in bot_rw if p.startswith("/data/voice")} == {"/data/voice/in"}
     api_rw, api_ro = _mounts(compose_data["services"]["api"])
@@ -329,6 +351,7 @@ def test_voice_audio_is_only_where_the_code_uses_it(compose_data):
         "/data/voice/words",
     }
     assert "./data/voice:/data/voice" in compose_data["services"]["worker"]["volumes"]
+    assert "./data/voice:/data/voice" in compose_data["services"]["voice-worker"]["volumes"]
 
 
 def test_library_uploads_are_only_in_api_and_worker(compose_data):
@@ -417,7 +440,7 @@ def test_api_service_is_hardened_and_internal_only(compose_data):
     svc = compose_data["services"]["api"]
     assert "ports" not in svc
     assert svc["profiles"] == ["web"]
-    assert svc["networks"] == ["db", "llm", "web_internal"]
+    assert svc["networks"] == ["db", "llm", "tools", "web_internal"]
     assert svc["build"]["target"] == "api"
     assert svc["user"] == "1000:1000" and svc["read_only"] is True
     assert svc["cap_drop"] == ["ALL"]
@@ -558,6 +581,10 @@ def test_python_services_define_telegram_owner_chat_id(compose_data):
         "api",
         "api-voice",
         "jarvis",
+        "voice-worker",
+        "gpu-stats",
+        "ollama-guard",
+        "voice-live",
     )
     for name in python_services:
         env = compose_data["services"][name].get("environment") or {}
@@ -574,3 +601,204 @@ def test_python_services_define_telegram_owner_chat_id(compose_data):
             f"{name} must define a non-empty TR_TELEGRAM_OWNER_CHAT_ID to avoid "
             "get_settings() crash-loop"
         )
+
+
+def test_tools_network_is_internal_and_holds_only_tool_services(compose_data):
+    assert compose_data["networks"]["tools"].get("internal") is True
+    holders = {
+        name
+        for name, svc in compose_data["services"].items()
+        if "tools" in (svc.get("networks") or [])
+    }
+    assert holders == {
+        "api",
+        "worker",
+        "voice-worker",
+        "languagetool",
+        "searxng",
+        "changedetection",
+        "gpu-stats",
+    }
+
+
+def test_edge_llm_network_has_no_masquerade_and_only_ollama_guard(compose_data):
+    # Phase 9 SEC-51: ollama never publishes a host port directly; ollama-guard publishes
+    # 127.0.0.1:11435:11435 on a masquerade-disabled bridge and enforces Host: 127.0.0.1:11435.
+    edge_llm = compose_data["networks"]["edge_llm"]
+    assert edge_llm.get("driver") == "bridge"
+    assert not edge_llm.get("internal")
+    opts = edge_llm.get("driver_opts") or {}
+    assert opts.get("com.docker.network.bridge.enable_ip_masquerade") == "false"
+
+    holders = {
+        name
+        for name, svc in compose_data["services"].items()
+        if "edge_llm" in (svc.get("networks") or [])
+    }
+    assert holders == {"ollama-guard"}
+    assert "ports" not in compose_data["services"]["ollama"]
+
+    guard = compose_data["services"]["ollama-guard"]
+    assert guard["profiles"] == ["jarvis"]
+    assert guard["ports"] == ["127.0.0.1:11435:11435"]
+    assert guard["networks"] == ["llm", "edge_llm"]
+    assert guard["user"] == "1000:1000" and guard["read_only"] is True
+    assert guard["environment"]["TR_ALLOWED_HOST"] == "127.0.0.1:11435"
+
+
+def test_voice_worker_and_languagetool_are_hardened_and_offline(compose_data):
+    vw = compose_data["services"]["voice-worker"]
+    assert "ports" not in vw
+    assert vw["profiles"] == ["voice"]
+    assert vw["networks"] == ["db", "llm", "tools"]
+    assert vw["user"] == "1000:1000" and vw["read_only"] is True and vw.get("init") is True
+    assert "--queues=voice" in vw["command"]
+    assert vw["secrets"] == ["tr_app_password"]
+    assert vw["environment"]["HF_HUB_OFFLINE"] == "1"
+    rw, ro = _mounts(vw)
+    assert rw == {"/data/voice", "/data/voice-live", "/data/library/media", "/data/library/text"}
+    assert ro == {"/infra/models/roles.yaml", "/infra/models/voice.yaml"}
+
+    lt = compose_data["services"]["languagetool"]
+    assert "ports" not in lt
+    assert lt["profiles"] == ["voice"]
+    assert lt["networks"] == ["tools"]
+    assert lt["mem_limit"] == "1536m"
+    assert lt["user"] == "1000:1000" and lt["read_only"] is True
+    assert lt["entrypoint"][0] == "java"
+    assert "--allow-origin" not in lt["entrypoint"] and "*" not in lt["entrypoint"]
+    assert lt["healthcheck"]["test"][:2] == ["CMD", "java"]
+    assert not lt.get("secrets") and not lt.get("volumes")
+
+
+def test_searxng_and_changedetection_route_exclusively_via_squid(compose_data):
+    sx = compose_data["services"]["searxng"]
+    assert "ports" not in sx
+    assert sx["profiles"] == ["world"]
+    assert set(sx["networks"]) == {"egress_internal", "tools"}
+    assert sx["user"] == "1000:1000" and sx["read_only"] is True
+    assert sx["entrypoint"][0].endswith("/granian")
+    assert sx["healthcheck"]["test"][1].endswith("/python")
+    assert sx["environment"]["HTTP_PROXY"] == "http://squid:3128"
+    assert sx["environment"]["HTTPS_PROXY"] == "http://squid:3128"
+
+    cd = compose_data["services"]["changedetection"]
+    assert "ports" not in cd
+    assert cd["profiles"] == ["exams"]
+    assert set(cd["networks"]) == {"egress_internal", "tools"}
+    assert cd["user"] == "1000:1000" and cd["read_only"] is True
+    assert cd["entrypoint"][0] == "python"
+    assert cd["healthcheck"]["test"][:2] == ["CMD", "python"]
+    assert cd["secrets"] == ["changedetection_api_key"]
+    assert cd["environment"]["HTTP_PROXY"] == "http://squid:3128"
+    assert cd["environment"]["HTTPS_PROXY"] == "http://squid:3128"
+
+
+def test_gpu_stats_is_isolated_read_only_with_utility_capability_only(compose_data):
+    gs = compose_data["services"]["gpu-stats"]
+    assert "ports" not in gs
+    assert gs["profiles"] == ["monitoring"]
+    assert gs["networks"] == ["tools"]
+    assert gs["user"] == "1000:1000" and gs["read_only"] is True
+    assert not gs.get("secrets") and not gs.get("volumes")
+    devs = gs["deploy"]["resources"]["reservations"]["devices"]
+    assert devs == [{"driver": "nvidia", "count": 1, "capabilities": ["utility"]}]
+
+
+def test_voice_live_is_the_sole_host_network_exception_and_binds_loopback(
+    compose_data, exceptions_data
+):
+    assert set(exceptions_data.get("host_network", {})) == {"voice-live"}
+    vl = compose_data["services"]["voice-live"]
+    assert "ports" not in vl
+    assert vl["profiles"] == ["jarvis"]
+    assert vl["network_mode"] == "host"
+    assert vl["user"] == "1000:1000" and vl["read_only"] is True
+    assert vl["cap_drop"] == ["ALL"]
+    assert vl["secrets"] == ["voice_live_token"]
+    assert vl["environment"]["TR_VOICE_LIVE_HOST"] == "127.0.0.1"
+    assert vl["environment"]["TR_OLLAMA_BASE_URL"] == "http://127.0.0.1:11435"
+    rw, ro = _mounts(vl)
+    assert rw == {"/data/voice-live", "/run/techradar"}
+    assert ro == {"/infra/models/roles.yaml", "/infra/models/voice.yaml"}
+
+
+def test_default_services_never_require_optional_profile_secrets(compose_data):
+    optional = {
+        "changedetection_api_key",
+        "voice_live_token",
+        "api_service_token",
+        "group_salt",
+        "searxng_secret",
+    }
+    for name, svc in compose_data["services"].items():
+        if svc.get("profiles"):
+            continue
+        svc_secrets = set(svc.get("secrets") or [])
+        assert not (svc_secrets & optional), f"default service {name} requires {svc_secrets}"
+    for boot_svc in ("postgres", "squid"):
+        assert "tr_bot_password" not in set(compose_data["services"][boot_svc].get("secrets") or [])
+
+
+def test_stage3_configs_and_secret_stubs_are_valid_and_allowlisted(tmp_path):
+    import os
+    import subprocess
+
+    from techradar.security.urls import check_url, load_allowlist
+
+    readme = Path("secrets.example/README.md").read_text(encoding="utf-8")
+    for name in ("changedetection_api_key", "group_salt", "searxng_secret"):
+        stub = Path("secrets.example") / name
+        assert stub.is_file(), stub
+        val = stub.read_text(encoding="utf-8").strip()
+        assert val.startswith("dev-only-not-a-secret-") and len(val) >= 16, (name, val)
+        assert name in readme, name
+
+    allowed = load_allowlist(Path("infra/squid/allowlist.txt"))
+    watches = yaml.safe_load(Path("infra/changedetection/watches.yaml").read_text(encoding="utf-8"))
+    assert isinstance(watches, list) and len(watches) >= 1
+    for entry in watches:
+        assert set(entry) == {"title", "url"} and entry["title"].strip()
+        assert check_url(entry["url"], allowed)
+
+    searx_cfg = yaml.safe_load(Path("infra/searxng/settings.yml").read_text(encoding="utf-8"))
+    assert searx_cfg["use_default_settings"]["engines"]["keep_only"] == [
+        "duckduckgo",
+        "bing",
+        "wikipedia",
+    ]
+    assert searx_cfg["server"]["limiter"] is False
+    assert searx_cfg["server"]["image_proxy"] is False
+    assert searx_cfg["outgoing"]["proxies"] == {"all://": ["http://squid:3128"]}
+
+    # Verify render_settings.sh enforces 0600 secret permissions and outputs mode 0600.
+    sec_file = tmp_path / "searxng_secret"
+    sec_file.write_text("test-secret-value-123456\n", encoding="utf-8")
+    sec_file.chmod(0o644)
+    out_dir = tmp_path / "out"
+    env = {
+        **os.environ,
+        "TR_SEARXNG_SECRET_FILE": str(sec_file),
+        "TR_SEARXNG_DATA_DIR": str(out_dir),
+    }
+    bad = subprocess.run(
+        ["bash", "infra/searxng/render_settings.sh"], env=env, capture_output=True, text=True
+    )
+    assert bad.returncode != 0
+
+    sec_file.chmod(0o600)
+    ok = subprocess.run(
+        ["bash", "infra/searxng/render_settings.sh"], env=env, capture_output=True, text=True
+    )
+    assert ok.returncode == 0, ok.stderr
+    rendered_file = out_dir / "settings.yml"
+    assert (rendered_file.stat().st_mode & 0o777) == 0o600
+    rendered = yaml.safe_load(rendered_file.read_text(encoding="utf-8"))
+    assert rendered["server"]["secret_key"] == "test-secret-value-123456"  # noqa: S105
+
+    voice_manifest = yaml.safe_load(Path("infra/models/voice.yaml").read_text(encoding="utf-8"))
+    assert {"stt", "stt_fallback", "stt_live", "phoneme", "tts"} <= set(voice_manifest)
+    for role_name, spec in voice_manifest.items():
+        assert spec.get("repo") and spec.get("revision") and spec.get("files"), role_name
+        for fname in spec["files"]:
+            assert not fname.endswith((".pt", ".pth", ".pkl", ".ckpt")), (role_name, fname)
