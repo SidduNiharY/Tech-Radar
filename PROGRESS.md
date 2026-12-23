@@ -1,6 +1,6 @@
 # TechRadar Brain: Progress Tracker
 
-**Updated:** 2026-12-19 · **Integration branch:** `develop` @ `a63b108` (PR #13 pending) · **`main`:** protected, awaiting Gate 1 sign-off
+**Updated:** 2026-12-23 · **Integration branch:** `develop` @ `adfabeb` · **`main`:** protected, awaiting Gate 1 sign-off
 
 ---
 
@@ -8,10 +8,10 @@
 
 | Dimension | Current State |
 |---|---|
-| **Branches** | `develop` @ `a63b108` (PRs #2–#12 merged); `main` awaits Gate 1 sign-off |
+| **Branches** | `develop` @ `adfabeb` (PRs #2–#13 merged); `main` awaits Gate 1 sign-off |
 | **Migrations** | `0001` through `0017_add_tr_bot_role` (single linear Alembic head; applied cleanly on `jarvis`) |
 | **Import Linter** | **9 / 9** architectural & security isolation contracts KEPT |
-| **Unit & Security Suites** | **3,197+** unit tests + full `tests/security/` suite passing locally; **502 / 503** DB tests passing on `jarvis` including all 3 live `tr_bot` tests (PR #13 fixes `test_roles.py` rollback for **503 / 503**) |
+| **Unit & Security Suites** | **3,197+** unit tests + full `tests/security/` suite passing locally; **503 / 503** DB tests passing on `jarvis` including all 3 live `tr_bot` tests (PR #13 merged @ `adfabeb`) |
 | **Hardened Images** | **9 / 9** repo-built images (`postgres`, `bot`, `migrate`, `fetcher`, `worker`, `worker-bulk`, `parser`, `api`, `web`) scanned with Trivy — **0 HIGH / 0 CRITICAL** |
 | **Dependency & Static Security** | `make security` (Semgrep, Gitleaks, Hadolint, Compose policy, dep/MCP/skill gates) + OSV Scanner (Python + npm) — **0 CVEs** |
 | **Security Gates (`docs/security/gates.md`)** | All 14 chained gates (`gate-1`..`gate-12`) wired in `Makefile` and locked in tests; **0 / 14 signed** (every gate remains `NOT PASSED` until live, internet, and owner checks finish) |
@@ -54,7 +54,7 @@
 | **PR #10** | `10b3dc2` | `security/stage2-5-bot-role-ocr-clamav`: separate Unix socket connections for `clamd` `zVERSION`/`zINSTREAM`, least-privilege `tr_bot` Postgres role (`0017_add_tr_bot_role`, `SEC-50`), approved parser deps (`onnxruntime`, `python-magic`, `yara-x`), worker snapshot mount, web Dockerfile lint, isolated Trivy `TMPDIR`. |
 | **PR #11** | `68cf44f` | `fix/compose-owner-chat-id-and-images`: passed `TR_TELEGRAM_OWNER_CHAT_ID` to non-Telegram services and expanded Trivy image scan script to cover all 9 repo images. |
 | **PR #12** | `a63b108` | Fixed `phase2.sh` `queue_job` stdin heredoc shadowing bug (`python3 -c` + fail-closed empty-payload guard), fixed `0017_add_tr_bot_role` sequence enumeration via `pg_depend` for natural-PK tables, added `PROGRESS.md` & refreshed `TODO.md` / `gates.md` notes. |
-| **PR #13** | *pending* | Roll back `test_bot_can_write_allowed_tables_and_defer_procrastinate_job` transaction in `tests/db/test_roles.py` so `make test-db` hits 503/503 cleanly; update `PROGRESS.md` with live `simulate-2` & `0017` PASS. |
+| **PR #13** | `adfabeb` | Roll back `test_bot_can_write_allowed_tables_and_defer_procrastinate_job` transaction in `tests/db/test_roles.py` so `make test-db` hits 503/503 cleanly; update `PROGRESS.md` with live `simulate-2` & `0017` PASS. |
 
 ---
 
@@ -67,7 +67,7 @@
 - **Phase 2 intake simulation (`make simulate-2`):** **3 / 3 PASS** (`pdf_with_js.pdf` quarantined, `renamed_exe.pdf` rejected, `clamav` down fail-closed held).
 - **Phase 2c sandboxed library simulation (`make simulate-2c`):** **47 / 47 PASS** (300-page PDF parts parsed in 56.7s–66s, `<120s`, `--network none`, read-only root, zero escape).
 - **Antivirus & intake:** Non-root `clamav` + `clamav-update` running without `root_start` exceptions; `ClamdScanner` `zVERSION`/`zINSTREAM` protocol fix verified (clean + EICAR).
-- **Database & backup restore:** `restore_test.sh` **RESTORE OK (95 tables match)**; `0017_add_tr_bot_role` applied cleanly; all 3 live `tr_bot` DB privilege tests PASS; `make test-db` **502 / 503 PASS** (503 / 503 with PR #13 transaction rollback in `test_roles.py`).
+- **Database & backup restore:** `restore_test.sh` **RESTORE OK (95 tables match)**; `0017_add_tr_bot_role` applied cleanly; all 3 live `tr_bot` DB privilege tests PASS; `make test-db` **503 / 503 PASS** (`adfabeb`).
 
 ---
 
@@ -78,10 +78,16 @@
 - [x] Owner on `jarvis` granted `CONNECT ON DATABASE techradar`, `USAGE ON SCHEMA techradar`, and `search_path = techradar` to `tr_bot`.
 - [x] Applied `0017_add_tr_bot_role` on `jarvis` and verified all 3 live `tr_bot` privilege tests PASS.
 - [x] Verified `make simulate-2` **3 / 3 PASS** on `jarvis`.
-- [ ] Merge **PR #13** (`test_roles.py` rollback), pull on `jarvis`, and confirm `make test-db` **503 / 503 PASS**.
-- [ ] Run Mac-side `nmap` scans (LAN + tailnet) against `jarvis` and record results in `docs/security/gates.md`.
+- [x] Merge **PR #13** (`adfabeb`, `test_roles.py` rollback), pull on `jarvis`, and confirm `make test-db` **503 / 503 PASS**.
+- [x] Run Mac-side `nmap` scans (LAN + tailnet) against `jarvis` and record results in `docs/security/gates.md` (2026-12-19: LAN `0/65535` open, tailnet `22/tcp` ssh + `47553/tcp` tailscaled peerapi only).
 
 ### B. Stage 3 — External Engines & Services (SEC-52 Owner Approvals Required)
+
+**Stage 3 Locked Decisions (2026-12-23):**
+- Strict zero new domains in `infra/squid/allowlist.txt` until Internet Stage (all fetchers built offline-ready & fail-closed).
+- All 6 optional services profile-gated (`voice-worker`, `languagetool`, `searxng`, `changedetection`, `gpu-stats`, `voice-live` + `ollama-guard`); strictly 100% local Ollama (no cloud fallback, no Langfuse).
+- `exclude-newer = "2026-12-18T00:00:00Z"` unchanged, zero C compilers in runtime images (clean Python 3.14 wheels or Protocol fallback).
+- Topic-flexible / exam-agnostic (not locked to a single GATE paper); Telegram integration intentionally last.
 - [ ] **Phase 3:** `changedetection` container image & official exam host allowlist entries.
 - [ ] **Phase 6:** `faster-whisper`, Kokoro TTS, `wav2vec2`, LanguageTool, and `voice-worker` image.
 - [ ] **Phase 7:** SearXNG container image; Wikipedia and World Bank allowlist domains.
