@@ -215,7 +215,8 @@ async def approve_proposal(session: AsyncSession, rule_id: int, now: datetime) -
             )
         )
     elif row.field.startswith("content_"):
-        queued = await _queue_content(session, row.field.removeprefix("content_"), row.value, now)
+        content_kind = row.field.removeprefix("content_")
+        queued = await _queue_content(session, content_kind, row.value, now)
         row.status = "active"
         row.approved_at = now
         session.add(
@@ -223,7 +224,7 @@ async def approve_proposal(session: AsyncSession, rule_id: int, now: datetime) -
                 kind="content",
                 key=f"{row.field}:{row.value}"[:200],
                 before=None,
-                after={"queued": queued},
+                after={"queued": queued, "kind": content_kind, "subject": safe_key(row.value, 120)},
                 automatic=False,
                 at=now,
             )
@@ -235,19 +236,37 @@ async def approve_proposal(session: AsyncSession, rule_id: int, now: datetime) -
 
 
 async def _queue_content(session: AsyncSession, kind: str, subject: str, now: datetime) -> bool:
-    """Queue the approved content job. Only a focused revision exists today (a Revision row).
+    """Queue an owner-approved content action deterministically (SEC-24).
 
-    WIRING(claude): `foundation_page` needs the phase 7 night writer and `comparison_card` the
-    phase 3 cards-from-two-facts job; until they are wired the approval is only logged.
+    Supports `focused_revision`, `foundation_page`, and `comparison_card`. Subjects are
+    re-sanitized with `safe_key` so untrusted text never reaches prompts or vault paths.
     """
-    if kind != "focused_revision" or not subject:
+    cleaned = safe_key(subject, 120)
+    if not cleaned:
         return False
-    session.add(
-        Revision(
-            goal=Goal.CURRENT.value, topic=subject[:120], due_date=(now + timedelta(days=1)).date()
+    due_date = (now + timedelta(days=1)).date()
+    if kind == "focused_revision":
+        session.add(Revision(goal=Goal.CURRENT.value, topic=cleaned[:120], due_date=due_date))
+        return True
+    if kind == "foundation_page":
+        session.add(
+            Revision(
+                goal=Goal.CURRENT.value,
+                topic=f"foundation:{cleaned}"[:120],
+                due_date=due_date,
+            )
         )
-    )
-    return True
+        return True
+    if kind == "comparison_card":
+        session.add(
+            Revision(
+                goal=Goal.CURRENT.value,
+                topic=f"comparison:{cleaned}"[:120],
+                due_date=due_date,
+            )
+        )
+        return True
+    return False
 
 
 async def undo_change(session: AsyncSession, log_id: int, now: datetime) -> UndoResult:

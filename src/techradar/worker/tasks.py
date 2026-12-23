@@ -997,11 +997,25 @@ async def grammar_set_job() -> None:
 async def _exam_change_events(since: datetime) -> list[ChangeEvent]:
     """Pages that changed after `since`, from the changedetection service.
 
-    Owner: the service, its image and the exam hosts on the Squid allowlist are not set up, so
-    there is no API client yet and this returns nothing. The job below is wired and safe: an
-    event is only alerted when its watch_uuid is a configured exam_watches row.
+    Returns an empty list cleanly when the changedetection API key secret is not yet installed.
     """
-    return []
+    from techradar.alerts.watcher import poll_changes
+    from techradar.settings import SecretError, read_secret
+
+    settings = _get_settings()
+    secrets_dir = getattr(settings, "secrets_dir", Path("/run/secrets"))
+    try:
+        api_key = read_secret("changedetection_api_key", secrets_dir)
+    except SecretError:
+        return []
+    try:
+        async with httpx.AsyncClient(
+            timeout=15.0, trust_env=False, follow_redirects=False
+        ) as client:
+            return await poll_changes(client, "http://changedetection:5000", api_key, since)
+    except Exception:
+        logger.exception("changedetection poll failed")
+        return []
 
 
 @app.periodic(cron="*/30 * * * *")
@@ -1915,9 +1929,33 @@ async def _defer_pair(question: str, doc_id: int | None) -> None:
         pass  # one is already waiting
 
 
-# WIRING(claude): `fsrs_optimize_job` (monthly) and `practice/optimizer.py` need the `fsrs`
-# package with its optimizer extra, which is not in infra/policy/approved_deps.yaml (and
-# `review_card` reading `user_settings["fsrs_params"]`). Nothing is built for them here.
+@app.periodic(cron="0 22 1 * *")  # 1st of month 22:00 UTC = 03:30 IST on the 2nd
+@app.task(
+    queue=NIGHT_QUEUE,
+    lock="fsrs_optimize",
+    queueing_lock="fsrs_optimize_queued",
+    name="fsrs_optimize_job",
+)
+@night_only(task_name="fsrs_optimize_job")
+@alert_on_failure("fsrs_optimize_job")
+async def fsrs_optimize_job(timestamp: int | None = None) -> None:  # periodic: gets timestamp=
+    """Monthly (night window): optimize FSRS-6 parameters if enough logs and loss improves."""
+    from techradar.practice.optimizer import optimize as run_fsrs_optimize
+
+    settings = _get_settings()
+    session_factory = make_session_factory("app", settings)
+    async with session_factory() as session:
+        result = await run_fsrs_optimize(session, datetime.now(UTC))
+        await session.commit()
+    logger.info(
+        "fsrs optimize: status=%s reviews=%d current_loss=%s candidate_loss=%s",
+        result.status,
+        result.review_count,
+        result.current_loss,
+        result.candidate_loss,
+    )
+
+
 # Phase 11 Task 8 hook: `set_role_model` refuses a worker, checker or night candidate unless its
 # bench run (`bench_job`, above) measured 0 failures on regression cases older than 7 days.
 
