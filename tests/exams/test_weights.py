@@ -270,3 +270,64 @@ async def test_a_bad_file_does_not_roll_back_a_good_one(session):
 
 def test_gate_weights_empty():
     assert gate_weights([]) == []
+
+
+def test_scan_csv_folder_enforces_nofollow_and_rejects_bad_files(tmp_path):
+    from techradar.exams.weights import scan_csv_folder
+
+    inbox = tmp_path / "cutoffs"
+    inbox.mkdir()
+    secret = tmp_path / "secret.csv"
+    secret.write_text("exam,year\nSECRET,2025\n", encoding="utf-8")
+
+    (inbox / "good.csv").write_text(CUTOFF_CSV, encoding="utf-8")
+    (inbox / ".hidden.csv").write_text(CUTOFF_CSV, encoding="utf-8")
+    (inbox / "temp.csv.tmp").write_text(CUTOFF_CSV, encoding="utf-8")
+    (inbox / "link.csv").symlink_to(secret)
+    (inbox / "nul.csv").write_bytes(b"exam,year\nSSC\x00,2025\n")
+    (inbox / "bad_utf8.csv").write_bytes(b"\xff\xfe\xfd")
+    (inbox / "ctrl.csv").write_text("exam,year\nSSC\x1b[31m,2025\n", encoding="utf-8")
+    (inbox / "big.csv").write_text("a" * 200, encoding="utf-8")
+    (inbox / "subdir.csv").mkdir()
+
+    accepted, rejected = scan_csv_folder(inbox, max_bytes=150)
+    assert [name for name, _ in accepted] == ["good.csv"]
+    assert rejected == {
+        "bad_utf8.csv": "invalid_utf8",
+        "big.csv": "too_large",
+        "ctrl.csv": "control_chars",
+        "link.csv": "symlink",
+        "nul.csv": "nul_byte",
+        "subdir.csv": "not_regular_file",
+    }
+
+
+def test_scan_csv_folder_refuses_symlink_root(tmp_path):
+    from techradar.exams.weights import scan_csv_folder
+
+    real = tmp_path / "real"
+    real.mkdir()
+    linked = tmp_path / "linked"
+    linked.symlink_to(real)
+    with pytest.raises(OSError):
+        scan_csv_folder(linked)
+
+
+async def test_import_folder_merges_rejected_and_stored(tmp_path, monkeypatch):
+    from techradar.exams.weights import import_folder
+
+    inbox = tmp_path / "weightage"
+    inbox.mkdir()
+    (inbox / "good.csv").write_text(WEIGHT_CSV, encoding="utf-8")
+    (inbox / "nul.csv").write_bytes(b"a,b\n\x00,1\n")
+
+    stored = []
+
+    async def fake_store(session, cutoffs, weights):
+        stored.extend(weights)
+
+    monkeypatch.setattr("techradar.exams.weights.store_imports", fake_store)
+    report = await import_folder(_FakeSession(), inbox, "weightage")
+    assert report.weights == 2
+    assert report.rejected == {"nul.csv": "nul_byte"}
+    assert len(stored) == 2

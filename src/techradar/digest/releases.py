@@ -1,14 +1,18 @@
 """Weekly release digest parser, comparison, and formatting."""
 
+import json
 import logging
 import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Protocol
+from urllib.parse import quote
 
 import packaging.version
 import yaml
 from pydantic import BaseModel, Field, ValidationError
+
+from techradar.security.urls import check_url
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +249,105 @@ class LatestSource(Protocol):
     """
 
     async def latest(self, ecosystem: str, name: str) -> str | None: ...
+
+
+REGISTRY_HOSTS: frozenset[str] = frozenset({"pypi.org", "registry.npmjs.org", "search.maven.org"})
+MAX_REGISTRY_BYTES = 2_000_000
+
+
+class JsonHttpClient(Protocol):
+    """Minimal async HTTP client interface for offline-testable registry JSON fetches."""
+
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout: float = 10.0,  # noqa: ASYNC109
+        follow_redirects: bool = False,
+    ) -> Any: ...
+
+
+def registry_url(ecosystem: str, name: str) -> str | None:
+    """Build the registry JSON metadata URL for a tracked ecosystem and package name."""
+    pkg = name.strip()
+    if not pkg or ".." in pkg or "\x00" in pkg or len(pkg) > 200:
+        return None
+    if ecosystem == "pypi":
+        return f"https://pypi.org/pypi/{quote(pkg, safe='')}/json"
+    if ecosystem == "npm":
+        if pkg.startswith("@"):
+            parts = pkg.split("/", 1)
+            if len(parts) != 2 or not parts[0][1:] or not parts[1] or "/" in parts[1]:
+                return None
+            scope = quote(parts[0], safe="@")
+            pkg_name = quote(parts[1], safe="")
+            return f"https://registry.npmjs.org/{scope}/{pkg_name}"
+        if "/" in pkg:
+            return None
+        return f"https://registry.npmjs.org/{quote(pkg, safe='')}"
+    if ecosystem == "maven":
+        parts = pkg.split(":", 1)
+        if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+            return None
+        group = quote(parts[0].strip(), safe="")
+        artifact = quote(parts[1].strip(), safe="")
+        return f"https://search.maven.org/solrsearch/select?q=g:{group}+AND+a:{artifact}&rows=1&wt=json"
+    return None
+
+
+class AllowlistedLatestSource:
+    """Allowlist-enforced JSON registry lookup behind the `LatestSource` protocol (SEC-05).
+
+    Fails closed by raising `UrlRejected` when the registry host is not in `allowed_hosts`.
+    Never follows redirects and caps response size at `max_bytes`.
+    """
+
+    def __init__(
+        self,
+        client: JsonHttpClient,
+        allowed_hosts: frozenset[str],
+        *,
+        timeout_s: float = 10.0,
+        max_bytes: int = MAX_REGISTRY_BYTES,
+    ) -> None:
+        self._client = client
+        self._allowed_hosts = allowed_hosts
+        self._timeout_s = timeout_s
+        self._max_bytes = max_bytes
+
+    async def latest(self, ecosystem: str, name: str) -> str | None:
+        url = registry_url(ecosystem, name)
+        if url is None:
+            return None
+        # Fail closed before any HTTP request is issued.
+        checked = check_url(url, self._allowed_hosts)
+        resp = await self._client.get(
+            checked,
+            headers={"Accept": "application/json", "User-Agent": "TechRadarBrain/0.1"},
+            timeout=self._timeout_s,
+            follow_redirects=False,
+        )
+        if getattr(resp, "status_code", 0) != 200:
+            return None
+        content = getattr(resp, "content", None)
+        if isinstance(content, (bytes, bytearray)):
+            raw = bytes(content)
+        else:
+            text = getattr(resp, "text", None)
+            if not isinstance(text, str):
+                return None
+            raw = text.encode("utf-8")
+        if len(raw) > self._max_bytes:
+            return None
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except UnicodeDecodeError, ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        item = parse_release_payload(payload)
+        return item.version if item is not None else None
 
 
 class NullLatestSource:

@@ -3,23 +3,27 @@
 The night model writes one generated block into a foundation page from library and Wikipedia
 excerpts the retrieval already holds; text the owner wrote outside the block is never touched.
 
-WIRING(claude): the Wikipedia side is not built (internet stage, owner): `fetcher/wikipedia.py`
-has only `wikipedia_url`; `queue_background`, the squid allowlist entry `en.wikipedia.org`, the
-indexer change for `url` and `license`, and `foundation_fill_job` wait for it.
+Wikipedia fetching stays decoupled from `httpx` via the injectable `BackgroundFetcher`
+protocol; callers enforce Squid's allowlist (`en.wikipedia.org`) fail-closed before any HTTP
+call is attempted.
 
 SEC: SEC-05, SEC-25, SEC-37, SEC-38.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from techradar.db.models import RawItem, Source
+from techradar.fetcher.wikipedia import WikipediaSummary, wikipedia_url
 from techradar.llm.client import LLMOutputError, complete_json
 from techradar.llm.roles import Role
 from techradar.night.grounding import (
@@ -89,8 +93,90 @@ def page_title(md: str, fallback: str) -> str:
     return fallback
 
 
-async def queue_background(session: AsyncSession, titles: Sequence[str]) -> int:
-    raise NotImplementedError("WIRING(claude): Wikipedia fetching is the internet stage")
+WIKIPEDIA_SOURCE_NAME = "wikipedia"
+MAX_BACKGROUND_TITLES = 20
+
+
+class BackgroundFetcher(Protocol):
+    """Injectable Wikipedia summary fetcher so `techradar.night` never imports `httpx`."""
+
+    async def fetch_summary(self, title: str) -> WikipediaSummary: ...
+
+
+async def queue_background(
+    session: AsyncSession,
+    titles: Sequence[str],
+    *,
+    fetcher: BackgroundFetcher | None = None,
+    source_id: int | None = None,
+) -> int:
+    """Queue Wikipedia background `raw_items` for foundation pages (idempotent by URL hash).
+
+    When `fetcher` is provided, each title is fetched through it (fail-closed if
+    `en.wikipedia.org` is not allowlisted) so canonical URL and title come from the
+    allowlist-checked summary. When `source_id` is omitted, looks up the `wikipedia` source
+    row and returns 0 if none is configured yet.
+    """
+    unique_titles: list[str] = []
+    seen_titles: set[str] = set()
+    for raw in titles:
+        cleaned = raw.strip()
+        if not cleaned or cleaned.lower() in seen_titles:
+            continue
+        seen_titles.add(cleaned.lower())
+        unique_titles.append(cleaned)
+        if len(unique_titles) >= MAX_BACKGROUND_TITLES:
+            break
+    if not unique_titles:
+        return 0
+
+    resolved_source_id = source_id
+    if resolved_source_id is None:
+        resolved_source_id = (
+            await session.execute(select(Source.id).where(Source.name == WIKIPEDIA_SOURCE_NAME))
+        ).scalar_one_or_none()
+    if resolved_source_id is None:
+        return 0
+
+    candidates: list[tuple[str, str, str]] = []
+    for title in unique_titles:
+        if fetcher is not None:
+            summary = await fetcher.fetch_summary(title)
+            url = summary.url
+            item_title = summary.title[:300]
+        else:
+            url = wikipedia_url(title)
+            item_title = title[:300]
+        url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        candidates.append((url, url_hash, item_title))
+
+    hashes = [h for _, h, _ in candidates]
+    existing = set(
+        (await session.execute(select(RawItem.url_hash).where(RawItem.url_hash.in_(hashes))))
+        .scalars()
+        .all()
+    )
+
+    queued = 0
+    for url, url_hash, item_title in candidates:
+        if url_hash in existing:
+            continue
+        existing.add(url_hash)
+        session.add(
+            RawItem(
+                source_id=resolved_source_id,
+                url=url,
+                url_hash=url_hash,
+                title=item_title,
+                kind="page",
+                status="new",
+            )
+        )
+        queued += 1
+
+    if queued:
+        await session.flush()
+    return queued
 
 
 async def fill_foundation(

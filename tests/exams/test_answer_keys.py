@@ -123,3 +123,124 @@ def test_notice_cleans_a_hostile_file_name():
     msg = render_answer_key_notice("key‮\n\x1b[31mfdp.exe" + "x" * 500, "ssc\ncgl")
     assert "\n" not in msg and "\x1b" not in msg and "‮" not in msg
     assert len(msg) < 250 and "(SSC CGL)" in msg
+
+
+class _FakeAkResp:
+    def __init__(self, status_code: int, body: bytes, content_type: str) -> None:
+        self.status_code = status_code
+        self.content = body
+        self.headers = {"content-type": content_type}
+
+
+class _FakeAkClient:
+    def __init__(self, responses: dict[str, _FakeAkResp]) -> None:
+        self.responses = responses
+        self.calls: list[str] = []
+
+    async def get(self, url: str, **kwargs) -> _FakeAkResp:
+        self.calls.append(url)
+        return self.responses[url]
+
+
+async def test_capture_answer_keys_fails_closed_when_not_allowlisted(tmp_path):
+    from techradar.exams.answer_keys import capture_answer_keys
+    from techradar.security.urls import UrlRejected
+
+    client = _FakeAkClient({})
+    with pytest.raises(UrlRejected) as exc_info:
+        await capture_answer_keys(
+            "https://ssc.gov.in/notices",
+            r"^https://ssc\.gov\.in/.+\.pdf$",
+            "ssc cgl",
+            client,
+            frozenset({"rbi.org.in"}),
+            tmp_path,
+        )
+    assert exc_info.value.reason == "not_allowlisted"
+    assert client.calls == []
+
+
+async def test_capture_answer_keys_downloads_official_pdf_and_deduplicates(tmp_path):
+    from techradar.exams.answer_keys import capture_answer_keys
+
+    watch = "https://ssc.gov.in/notices"
+    pdf_url = "https://ssc.gov.in/res/answer_key_2026.pdf"
+    fake_pdf = b"%PDF-1.7\nfake answer key content\n%%EOF"
+    html = (
+        '<a href="/res/answer_key_2026.pdf">Key</a>'
+        '<a href="https://evil.example/answer_key.pdf">Evil</a>'
+    )
+    client = _FakeAkClient(
+        {
+            watch: _FakeAkResp(200, html.encode(), "text/html"),
+            pdf_url: _FakeAkResp(200, fake_pdf, "application/pdf"),
+        }
+    )
+    seen: set[str] = set()
+    saved = await capture_answer_keys(
+        watch,
+        r"^https://ssc\.gov\.in/.+answer.+\.pdf$",
+        "SSC CGL",
+        client,
+        frozenset({"ssc.gov.in"}),
+        tmp_path,
+        seen_urls=seen,
+        year=2026,
+    )
+    assert len(saved) == 1
+    assert saved[0].read_bytes() == fake_pdf
+    assert saved[0].parent == tmp_path / "answer_keys" / "ssc_cgl" / "2026"
+    assert seen == {pdf_url}
+
+    saved_again = await capture_answer_keys(
+        watch,
+        r"^https://ssc\.gov\.in/.+answer.+\.pdf$",
+        "SSC CGL",
+        client,
+        frozenset({"ssc.gov.in"}),
+        tmp_path,
+        seen_urls=seen,
+        year=2026,
+    )
+    assert saved_again == []
+
+
+async def test_capture_answer_keys_ignores_non_pdf_magic(tmp_path):
+    from techradar.exams.answer_keys import capture_answer_keys
+
+    watch = "https://ssc.gov.in/notices"
+    pdf_url = "https://ssc.gov.in/res/answer_key.pdf"
+    client = _FakeAkClient(
+        {
+            watch: _FakeAkResp(200, b'<a href="/res/answer_key.pdf">Key</a>', "text/html"),
+            pdf_url: _FakeAkResp(200, b"<html>not a pdf</html>", "application/pdf"),
+        }
+    )
+    saved = await capture_answer_keys(
+        watch,
+        r"^https://ssc\.gov\.in/.+answer.+\.pdf$",
+        "ssc",
+        client,
+        frozenset({"ssc.gov.in"}),
+        tmp_path,
+        year=2026,
+    )
+    assert saved == []
+
+
+def test_answer_keys_never_imports_parser_packages():
+    import ast
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[2] / "src/techradar/exams/answer_keys.py").read_text(
+        encoding="utf-8"
+    )
+    tree = ast.parse(source)
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+    for forbidden in ("docling", "rapidocr", "techradar.parser"):
+        assert not any(m == forbidden or m.startswith(f"{forbidden}.") for m in imported)
