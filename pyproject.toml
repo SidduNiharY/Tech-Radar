@@ -49,6 +49,11 @@ worker = [
     "jinja2",
     "tldextract",
     "python-telegram-bot",
+    # Stage 3 (approved 2026-12-23): FSRS optimizer, English vocab/NLP, safe symbolic math.
+    "fsrs[optimizer]",
+    "wordfreq",
+    "spacy",
+    "sympy",
 ]
 rag = [
     "sentence-transformers",
@@ -56,6 +61,33 @@ rag = [
 api = [
     "fastapi",
     "uvicorn",
+]
+practice = [
+    "fsrs",
+    "wordfreq",
+    "spacy",
+    "sympy",
+]
+voice = [
+    "faster-whisper",
+    "kokoro-onnx",
+    "onnxruntime",
+    "httpx",
+]
+voice-live = [
+    "pipecat-ai",
+    "faster-whisper",
+    "kokoro-onnx",
+    "onnxruntime",
+    "httpx",
+    "fastapi",
+    "uvicorn",
+]
+mcp = [
+    "fastmcp",
+]
+gpu-stats = [
+    "nvidia-ml-py",
 ]
 
 [dependency-groups]
@@ -95,7 +127,7 @@ markers = [
 addopts = "-m 'not db and not egress and not live and not slow'"
 
 [tool.uv]
-exclude-newer = "2026-12-18T00:00:00Z"
+exclude-newer = "2026-12-23T00:00:00Z"
 
 [tool.importlinter]
 root_packages = ["techradar"]

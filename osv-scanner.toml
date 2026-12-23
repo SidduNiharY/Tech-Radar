@@ -1,0 +1,4 @@
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-06
+reason = "No upstream pillow fix released yet (13.0.0); pillow executes exclusively inside the --network none, read-only, cap_drop=ALL, 120s-timeout parser sandbox (SEC-06)."

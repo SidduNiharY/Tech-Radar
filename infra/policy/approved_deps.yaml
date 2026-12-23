@@ -106,6 +106,34 @@ python:
   yara-x:
     why: VirusTotal Rust YARA-X engine (cp39-abi3 wheels, memory-safe) for compiled rule scanning of raw untrusted uploads in the Intake Gateway parser sandbox (SEC-06)
     approved: "2026-12-19"
+  # Stage 3, owner decisions 2026-12-23 (SEC-52): practice/NLP, voice, live voice, MCP, GPU telemetry.
+  faster-whisper:
+    why: Local CTranslate2 Whisper speech-to-text for offline voice-worker and voice-live (Phase 6/9)
+    approved: "2026-12-23"
+  fastmcp:
+    why: Read-only Model Context Protocol server for local vault access (Phase 10)
+    approved: "2026-12-23"
+  fsrs:
+    why: Free Spaced Repetition Scheduler and parameter optimizer for flashcards (Phase 3/11)
+    approved: "2026-12-23"
+  kokoro-onnx:
+    why: Offline ONNX text-to-speech synthesis for voice-worker and voice-live (Phase 6/9, SEC-23)
+    approved: "2026-12-23"
+  nvidia-ml-py:
+    why: Read-only NVIDIA NVML GPU telemetry bindings for the isolated gpu-stats service (Phase 10)
+    approved: "2026-12-23"
+  pipecat-ai:
+    why: Real-time local voice pipeline orchestration for voice-live Jarvis sessions (Phase 9/12)
+    approved: "2026-12-23"
+  spacy:
+    why: Local English lemmatization and POS tagging for vocabulary coaching (Phase 3/6; prebuilt cp314 wheels)
+    approved: "2026-12-23"
+  sympy:
+    why: Safe symbolic math equivalence checking for practice and exam verification (Phase 9; already locked via torch)
+    approved: "2026-12-23"
+  wordfreq:
+    why: Offline English Zipf word-frequency lookup for vocabulary candidate filtering (Phase 3/6)
+    approved: "2026-12-23"
 
 npm:
   next:
@@ -147,3 +175,13 @@ npm:
   katex:
     why: LaTeX math typesetting for technical & exam Q&A
     approved: "2026-11-08"
+  # Stage 3, owner decisions 2026-12-23 (SEC-52): browser security/a11y testing & local wake-word inference.
+  playwright:
+    why: Automated browser end-to-end and security verification suite for the web app (Phase 4/9/12)
+    approved: "2026-12-23"
+  "@axe-core/playwright":
+    why: Automated accessibility auditing in Playwright web tests (Phase 4)
+    approved: "2026-12-23"
+  onnxruntime-web:
+    why: Local in-browser ONNX Web Worker runtime for openWakeWord detection (Phase 12, SEC-23)
+    approved: "2026-12-23"
