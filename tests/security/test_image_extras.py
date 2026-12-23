@@ -31,4 +31,16 @@ def test_parser_extra_has_what_the_gateway_imports():
 
 
 def test_worker_extra_has_what_the_outbox_imports():
-    assert "python-telegram-bot" in names("worker")
+    worker = names("worker")
+    assert {"python-telegram-bot", "fsrs", "wordfreq", "spacy", "sympy"} <= worker
+
+
+def test_stage3_service_extras_are_scoped_and_api_stays_minimal():
+    assert {"fsrs", "wordfreq", "spacy", "sympy"} <= names("practice")
+    assert {"faster-whisper", "kokoro-onnx", "onnxruntime", "httpx"} <= names("voice")
+    assert {"pipecat-ai", "faster-whisper", "kokoro-onnx", "onnxruntime", "httpx"} <= names(
+        "voice-live"
+    )
+    assert names("mcp") == {"fastmcp"}
+    assert names("gpu-stats") == {"nvidia-ml-py"}
+    assert names("api") == {"fastapi", "uvicorn"}
