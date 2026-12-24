@@ -17,10 +17,10 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import EconSeries, Fact, FactSource
+from techradar.security.urls import check_url
 
 # Used when infra/sources/official_domains.txt cannot be read.
 OFFICIAL_DOMAINS: frozenset[str] = frozenset(
@@ -139,6 +140,102 @@ class _WbRow(BaseModel):
 
     date: Annotated[str, Field(pattern=r"^[0-9]{4}$")]
     value: float | None = None
+
+
+WORLDBANK_BASE_URL = "https://api.worldbank.org/v2"
+MAX_WORLDBANK_BYTES = 2_000_000
+_WB_INDICATOR_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_WB_COUNTRY_RE = re.compile(r"^[A-Za-z0-9;]+$")
+
+
+class EconHttpClient(Protocol):
+    """Minimal async HTTP client interface for offline-testable World Bank fetches."""
+
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout: float = 15.0,  # noqa: ASYNC109
+        follow_redirects: bool = False,
+    ) -> Any: ...
+
+
+def worldbank_indicator_url(indicator: str, country: str = "WLD", *, per_page: int = 50) -> str:
+    """Build the World Bank v2 indicator JSON URL with strict parameter validation."""
+    ind = indicator.strip()
+    ctry = country.strip().upper()
+    if not _WB_INDICATOR_RE.fullmatch(ind):
+        raise ValueError(f"Invalid World Bank indicator: {indicator}")
+    if not _WB_COUNTRY_RE.fullmatch(ctry):
+        raise ValueError(f"Invalid World Bank country code: {country}")
+    if not 1 <= per_page <= 100:
+        raise ValueError("per_page must be between 1 and 100")
+    return f"{WORLDBANK_BASE_URL}/country/{ctry}/indicator/{ind}?format=json&per_page={per_page}"
+
+
+async def fetch_worldbank_indicator(
+    indicator: str,
+    client: EconHttpClient,
+    allowed_hosts: frozenset[str],
+    *,
+    country: str = "WLD",
+    per_page: int = 50,
+    timeout_s: float = 15.0,
+    max_bytes: int = MAX_WORLDBANK_BYTES,
+) -> list[tuple[date, float]]:
+    """Fetch and strictly parse a World Bank indicator series (fail-closed allowlist check).
+
+    Raises `UrlRejected` when `api.worldbank.org` is not permitted by `allowed_hosts`.
+    Never follows redirects.
+    """
+    checked = check_url(
+        worldbank_indicator_url(indicator, country, per_page=per_page),
+        allowed_hosts,
+    )
+    resp = await client.get(
+        checked,
+        headers={"Accept": "application/json", "User-Agent": "TechRadarBrain/0.1"},
+        timeout=timeout_s,
+        follow_redirects=False,
+    )
+    status_code = getattr(resp, "status_code", 0)
+    if status_code != 200:
+        raise ValueError(f"World Bank returned HTTP {status_code}")
+
+    content = getattr(resp, "content", None)
+    if isinstance(content, (bytes, bytearray)):
+        raw = bytes(content)
+    else:
+        text = getattr(resp, "text", None)
+        if not isinstance(text, str):
+            raise ValueError("World Bank response body is missing")
+        raw = text.encode("utf-8")
+    if len(raw) > max_bytes:
+        raise ValueError("World Bank response exceeds size cap")
+    return parse_worldbank(raw)
+
+
+async def fetch_worldbank_series(
+    series_key: str,
+    client: EconHttpClient,
+    allowed_hosts: frozenset[str],
+    *,
+    per_page: int = 50,
+    timeout_s: float = 15.0,
+) -> list[tuple[date, float]]:
+    """Fetch a configured `SERIES` entry whose kind is `worldbank`."""
+    spec = SERIES.get(series_key)
+    if spec is None or spec.kind != "worldbank" or not spec.wb_indicator or not spec.wb_country:
+        raise ValueError(f"Series '{series_key}' is not a World Bank series")
+    return await fetch_worldbank_indicator(
+        spec.wb_indicator,
+        client,
+        allowed_hosts,
+        country=spec.wb_country,
+        per_page=per_page,
+        timeout_s=timeout_s,
+    )
 
 
 def parse_worldbank(data: bytes) -> list[tuple[date, float]]:

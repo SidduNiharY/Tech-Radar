@@ -288,3 +288,71 @@ def test_release_digest_indian_language_preservation() -> None:
     )
     assert "भारतीय भाषाओं" in str(item.summary)
     assert "తెలుగు" in str(item.summary)
+
+
+class _FakeRegResp:
+    def __init__(self, status_code: int, body: bytes) -> None:
+        self.status_code = status_code
+        self.content = body
+
+
+class _FakeRegClient:
+    def __init__(self, resp: _FakeRegResp) -> None:
+        self.resp = resp
+        self.calls: list[str] = []
+
+    async def get(self, url: str, **kwargs) -> _FakeRegResp:
+        self.calls.append(url)
+        return self.resp
+
+
+def test_registry_url_formats_and_rejects_traversal() -> None:
+    from techradar.digest.releases import registry_url
+
+    assert registry_url("pypi", "fastapi") == "https://pypi.org/pypi/fastapi/json"
+    assert registry_url("npm", "next") == "https://registry.npmjs.org/next"
+    assert registry_url("npm", "@types/node") == "https://registry.npmjs.org/@types/node"
+    assert registry_url("maven", "org.x:lib") == (
+        "https://search.maven.org/solrsearch/select?q=g:org.x+AND+a:lib&rows=1&wt=json"
+    )
+    assert registry_url("pypi", "../evil") is None
+    assert registry_url("npm", "a/b/c") is None
+    assert registry_url("maven", "no-colon") is None
+    assert registry_url("cargo", "serde") is None
+
+
+async def test_allowlisted_latest_source_fails_closed() -> None:
+    import pytest
+
+    from techradar.digest.releases import AllowlistedLatestSource
+    from techradar.security.urls import UrlRejected
+
+    client = _FakeRegClient(_FakeRegResp(200, b"{}"))
+    source = AllowlistedLatestSource(client, frozenset({"rbi.org.in"}))
+    with pytest.raises(UrlRejected) as exc_info:
+        await source.latest("pypi", "fastapi")
+    assert exc_info.value.reason == "not_allowlisted"
+    assert client.calls == []
+
+
+async def test_allowlisted_latest_source_parses_pypi_and_handles_errors() -> None:
+    import json
+
+    from techradar.digest.releases import AllowlistedLatestSource
+
+    body = json.dumps({"info": {"name": "fastapi", "version": "0.163.0"}}).encode()
+    client = _FakeRegClient(_FakeRegResp(200, body))
+    source = AllowlistedLatestSource(client, frozenset({"pypi.org"}))
+    assert await source.latest("pypi", "fastapi") == "0.163.0"
+
+    bad_status = AllowlistedLatestSource(
+        _FakeRegClient(_FakeRegResp(503, b"")), frozenset({"pypi.org"})
+    )
+    assert await bad_status.latest("pypi", "fastapi") is None
+
+    too_big = AllowlistedLatestSource(
+        _FakeRegClient(_FakeRegResp(200, b"x" * 100)),
+        frozenset({"pypi.org"}),
+        max_bytes=50,
+    )
+    assert await too_big.latest("pypi", "fastapi") is None

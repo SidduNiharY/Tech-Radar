@@ -139,3 +139,71 @@ def test_official_domains_file(tmp_path) -> None:
     f.write_text("# comment\nRBI.org.in\n.pib.gov.in\n\n")
     assert load_official_domains(f) == {"rbi.org.in", "pib.gov.in"}
     assert load_official_domains(tmp_path / "missing.txt") == OFFICIAL_DOMAINS
+
+
+class _FakeWbResp:
+    def __init__(self, status_code: int, body: bytes) -> None:
+        self.status_code = status_code
+        self.content = body
+
+
+class _FakeWbClient:
+    def __init__(self, resp: _FakeWbResp) -> None:
+        self.resp = resp
+        self.calls: list[str] = []
+
+    async def get(self, url: str, **kwargs) -> _FakeWbResp:
+        self.calls.append(url)
+        return self.resp
+
+
+async def test_fetch_worldbank_fails_closed_without_allowlist() -> None:
+    from techradar.security.urls import UrlRejected
+    from techradar.world.econ import fetch_worldbank_indicator
+
+    client = _FakeWbClient(_FakeWbResp(200, b"[]"))
+    with pytest.raises(UrlRejected) as exc_info:
+        await fetch_worldbank_indicator("NY.GDP.MKTP.KD.ZG", client, frozenset({"rbi.org.in"}))
+    assert exc_info.value.reason == "not_allowlisted"
+    assert client.calls == []
+
+
+async def test_fetch_worldbank_series_parses_payload() -> None:
+    from techradar.world.econ import fetch_worldbank_series
+
+    payload = [
+        {"page": 1, "pages": 1, "per_page": 50, "total": 2},
+        [
+            {"indicator": {"id": "NY.GDP.MKTP.KD.ZG"}, "date": "2024", "value": 2.9},
+            {"indicator": {"id": "NY.GDP.MKTP.KD.ZG"}, "date": "2023", "value": 2.7},
+        ],
+    ]
+    client = _FakeWbClient(_FakeWbResp(200, json.dumps(payload).encode()))
+    rows = await fetch_worldbank_series(
+        "wb_gdp_growth_world", client, frozenset({"api.worldbank.org"})
+    )
+    assert rows == [(date(2024, 1, 1), 2.9), (date(2023, 1, 1), 2.7)]
+    assert "NY.GDP.MKTP.KD.ZG" in client.calls[0]
+
+
+async def test_fetch_worldbank_rejects_bad_params_and_status() -> None:
+    from techradar.world.econ import (
+        fetch_worldbank_indicator,
+        fetch_worldbank_series,
+        worldbank_indicator_url,
+    )
+
+    with pytest.raises(ValueError):
+        worldbank_indicator_url("../evil")
+    with pytest.raises(ValueError):
+        worldbank_indicator_url("NY.GDP", country="WLD/evil")
+    with pytest.raises(ValueError):
+        worldbank_indicator_url("NY.GDP", per_page=500)
+
+    client = _FakeWbClient(_FakeWbResp(302, b""))
+    with pytest.raises(ValueError, match="HTTP 302"):
+        await fetch_worldbank_indicator(
+            "NY.GDP.MKTP.KD.ZG", client, frozenset({"api.worldbank.org"})
+        )
+    with pytest.raises(ValueError, match="not a World Bank"):
+        await fetch_worldbank_series("repo_rate", client, frozenset({"api.worldbank.org"}))

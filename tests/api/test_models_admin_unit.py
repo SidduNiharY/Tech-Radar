@@ -379,3 +379,26 @@ def test_pull_request_body_is_strict(w: World) -> None:
         {"tag": "qwen3.5:9b"},
     ):
         assert w.client.post("/v1/models/requests", headers=AUTH, json=body).status_code == 422
+
+
+def test_models_gpu_route_returns_stats_or_null(settings: Any) -> None:
+    from techradar.api.routes import models as models_route
+    from techradar.models.gpu_stats import GpuStats
+
+    app = create_app(settings)
+    sample = GpuStats(
+        name="RTX 4050",
+        mem_total=6 * 2**30,
+        mem_used=1 * 2**30,
+        temp_c=49,
+        util_pct=12,
+    )
+    app.dependency_overrides[models_route.get_gpu_stats] = lambda: sample
+    resp = TestClient(app).get("/v1/models/gpu", headers=AUTH)
+    assert resp.status_code == 200
+    assert resp.json() == sample.model_dump()
+
+    app.dependency_overrides[models_route.get_gpu_stats] = lambda: None
+    resp_none = TestClient(app).get("/v1/models/gpu", headers=AUTH)
+    assert resp_none.status_code == 200
+    assert resp_none.json() is None

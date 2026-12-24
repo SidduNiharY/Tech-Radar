@@ -11,6 +11,7 @@ from typing import Any
 
 MAX_NOTE_BYTES = 200_000
 MAX_LIMIT = 10
+READ_ONLY_TOOLS: frozenset[str] = frozenset({"search_notes", "read_note"})
 
 
 class SecurityError(ValueError):
@@ -209,3 +210,43 @@ class VaultMcpServer:
                 items.append(entry.name)
 
         return items
+
+
+def build_fastmcp_server(
+    vault_dir: Path | str,
+    *,
+    name: str = "techradar-vault",
+) -> Any:
+    """Build a read-only FastMCP server exposing ONLY `search_notes` and `read_note` (SEC-24).
+
+    `fastmcp` is imported lazily so core packages and tests without `[mcp]` keep working.
+    """
+    from fastmcp import FastMCP
+
+    vault = VaultMcpServer(vault_dir)
+    mcp = FastMCP(name)
+
+    @mcp.tool()
+    def search_notes(query: str, limit: int = MAX_LIMIT) -> list[dict[str, Any]]:
+        """Search synced Markdown notes inside the vault (read-only, capped at 10 results)."""
+        return vault.search_notes(query, limit=limit)
+
+    @mcp.tool()
+    def read_note(path: str) -> str:
+        """Read one Markdown note inside the vault (read-only, no symlinks, <= 200 KB)."""
+        return vault.read_note(path)
+
+    return mcp
+
+
+def main() -> None:
+    """Run the read-only vault FastMCP server over stdio (`python -m techradar.mcp.server`)."""
+    vault_path = os.environ.get("TR_VAULT_PATH", "").strip()
+    if not vault_path:
+        raise SystemExit("TR_VAULT_PATH must be set to the synced Obsidian vault directory")
+    mcp = build_fastmcp_server(vault_path)
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

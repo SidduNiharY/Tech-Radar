@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import ModelTest
+from techradar.models.gpu_stats import GpuStats, fetch_gpu_stats
 
 FitLabel = Literal["fits", "split", "mostly_ram"]
 _FIT_LABELS: tuple[FitLabel, ...] = ("fits", "split", "mostly_ram")
@@ -150,14 +151,27 @@ def choose_fit(measured: object, model_bytes: int, ctx: int = 8192, **kw: int) -
 
 
 async def fit_for_tag(
-    session: AsyncSession, tag: str, model_bytes: int, ctx: int = 8192, **kw: int
+    session: AsyncSession,
+    tag: str,
+    model_bytes: int,
+    ctx: int = 8192,
+    *,
+    gpu_stats: GpuStats | None = None,
+    gpu_stats_url: str | None = None,
+    **kw: int,
 ) -> FitResult:
     """Fit for `tag`: the latest `model_tests` row with a measured `fit`, else the estimate.
 
-    `model_bytes` (Ollama's tag size) and the VRAM size are given by the caller.
-    WIRING(owner): live GPU numbers come from the `gpu-stats` container (Task 3). That is a
-    new container with a GPU reservation, so it is not built here.
+    `model_bytes` is Ollama's tag size. When `vram_bytes` is omitted, uses `gpu_stats.mem_total`
+    (or fetches live VRAM from `gpu_stats_url` when supplied) before falling back to the
+    default 6 GB estimate.
     """
+    if "vram_bytes" not in kw:
+        stats = gpu_stats
+        if stats is None and gpu_stats_url is not None:
+            stats = await fetch_gpu_stats(gpu_stats_url)
+        if stats is not None and stats.mem_total > 0:
+            kw["vram_bytes"] = stats.mem_total
     rows = await session.execute(
         select(ModelTest.metrics).where(ModelTest.tag == tag).order_by(ModelTest.id.desc())
     )

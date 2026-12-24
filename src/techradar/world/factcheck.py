@@ -36,14 +36,18 @@ SEC: SEC-17, SEC-18, SEC-20, SEC-26, SEC-39, D18.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import re
 import secrets
-from collections.abc import Sequence
+import uuid
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,7 +62,7 @@ from techradar.messaging.outbox import Button, enqueue_message
 from techradar.night.grounding import safe_slug, unflagged_item
 from techradar.pipeline.writer import md_escape, write_note
 from techradar.rag.retrieve import Hit, RagDeps, RetrieveFilters, retrieve
-from techradar.schemas.pipeline import NoLinks
+from techradar.schemas.pipeline import NoLinks, ParseJob
 from techradar.security.text import sanitize_text
 from techradar.security.untrusted import injection_flags, wrap_untrusted
 
@@ -139,9 +143,186 @@ class SearchResult(BaseModel):
 
 
 class WebSearch(Protocol):
-    """Search through the owner-approved SearXNG behind Squid (not wired yet: see WIRING)."""
+    """Search through the owner-approved SearXNG behind Squid."""
 
     async def search(self, query: str, max_results: int = 8) -> list[SearchResult]: ...
+
+
+DEFAULT_SEARXNG_URL = "http://searxng:8080"
+ALLOWED_SEARXNG_HOSTS: frozenset[str] = frozenset({"searxng", "127.0.0.1", "localhost"})
+MAX_SEARXNG_BYTES = 1_000_000
+
+
+class SearxngHttpClient(Protocol):
+    """Minimal async HTTP client interface for offline-testable SearXNG searches."""
+
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout: float = 5.0,  # noqa: ASYNC109
+        follow_redirects: bool = False,
+    ) -> Any: ...
+
+
+def _validate_searxng_url(base_url: str) -> str:
+    parts = urlsplit(base_url.strip())
+    if parts.scheme not in ("http", "https"):
+        raise ValueError(f"SearXNG URL must use http:// or https://, got '{parts.scheme}'")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("SearXNG URL must not contain userinfo")
+    hostname = (parts.hostname or "").lower()
+    if hostname not in ALLOWED_SEARXNG_HOSTS:
+        raise ValueError(f"SearXNG host '{hostname}' is not an allowed internal host")
+    port = parts.port
+    netloc = f"{hostname}:{port}" if port is not None else hostname
+    return f"{parts.scheme}://{netloc}"
+
+
+class SearxngClient:
+    """Snippet-only search client for internal SearXNG (`format=json`, SEC-05, SEC-18).
+
+    Enforces internal-only base host, strict timeout, bounded response bytes, and sanitizes
+    titles and snippets via `sanitize_text`. Result URLs are never fetched.
+    """
+
+    def __init__(
+        self,
+        base_url: str = DEFAULT_SEARXNG_URL,
+        *,
+        client: SearxngHttpClient | None = None,
+        timeout_s: float = 5.0,
+        max_bytes: int = MAX_SEARXNG_BYTES,
+    ) -> None:
+        self.base_url = _validate_searxng_url(base_url)
+        self._client = client
+        self._timeout_s = timeout_s
+        self._max_bytes = max_bytes
+
+    async def search(self, query: str, max_results: int = 8) -> list[SearchResult]:
+        q = _one_line(query)[:MAX_CLAIM_CHARS]
+        if not q or max_results <= 0:
+            return []
+        limit = min(max_results, MAX_EVIDENCE)
+        search_url = f"{self.base_url}/search?{urlencode({'q': q, 'format': 'json'})}"
+        headers = {"Accept": "application/json"}
+
+        if self._client is not None:
+            resp = await self._client.get(
+                search_url,
+                headers=headers,
+                timeout=self._timeout_s,
+                follow_redirects=False,
+            )
+        else:
+            import httpx
+
+            async with httpx.AsyncClient(trust_env=False, timeout=self._timeout_s) as client:
+                resp = await client.get(search_url, headers=headers, follow_redirects=False)
+
+        if getattr(resp, "status_code", 0) != 200:
+            raise ValueError(f"SearXNG returned HTTP {getattr(resp, 'status_code', 0)}")
+
+        content = getattr(resp, "content", None)
+        if isinstance(content, (bytes, bytearray)):
+            raw = bytes(content)
+        else:
+            text = getattr(resp, "text", None)
+            if not isinstance(text, str):
+                raise ValueError("SearXNG response body is missing")
+            raw = text.encode("utf-8")
+        if len(raw) > self._max_bytes:
+            raise ValueError("SearXNG response exceeds size cap")
+
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError("SearXNG response is not valid JSON") from exc
+
+        results = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(results, list):
+            return []
+
+        out: list[SearchResult] = []
+        for entry in results:
+            if not isinstance(entry, dict):
+                continue
+            raw_url = str(entry.get("url") or "").strip()
+            try:
+                parts = urlsplit(raw_url)
+            except ValueError:
+                continue
+            if parts.scheme not in ("http", "https"):
+                continue
+            domain = clean_domain(parts.hostname or "")
+            if domain is None:
+                continue
+            title = _one_line(str(entry.get("title") or ""))[:200]
+            snippet = _one_line(str(entry.get("content") or entry.get("snippet") or ""))[:300]
+            if not snippet:
+                continue
+            out.append(
+                SearchResult(
+                    title=title,
+                    url=raw_url[:2000],
+                    snippet=snippet,
+                    domain=domain,
+                )
+            )
+            if len(out) >= limit:
+                break
+        return out
+
+
+def build_forward_parse_job(
+    text: str,
+    *,
+    job_id: str | None = None,
+    raw_dir: Path | None = None,
+    purpose: Literal["news", "clipping"] = "clipping",
+) -> ParseJob:
+    """Build a content-addressed `md` Intake Gateway parse job for a forwarded message (SEC-57).
+
+    Uses `origin="telegram"` and `source_id=0` so `intake.filetype.check_source` accepts it as
+    manual Telegram input. When `raw_dir` is provided, writes the sanitized UTF-8 markdown file
+    atomically with `O_NOFOLLOW` so symlinks can never be overwritten.
+    """
+    cleaned = clean_forward(text)
+    payload = cleaned.encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()
+    raw_name = f"{digest}.md"
+
+    if raw_dir is not None:
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        dfd = os.open(raw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            try:
+                fd = os.open(
+                    raw_name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o640,
+                    dir_fd=dfd,
+                )
+            except FileExistsError:
+                pass
+            else:
+                try:
+                    os.write(fd, payload)
+                finally:
+                    os.close(fd)
+        finally:
+            os.close(dfd)
+
+    return ParseJob(
+        job_id=job_id or uuid.uuid4().hex,
+        kind="md",
+        raw_name=raw_name,
+        url="telegram://forward",
+        source_id=0,
+        origin="telegram",
+        purpose=purpose,
+    )
 
 
 Claim = Annotated[NoLinks, Field(min_length=1, max_length=MAX_CLAIM_CHARS)]

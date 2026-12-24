@@ -190,3 +190,20 @@ def test_list_topics_safely(temp_vault: Path) -> None:
 
     skills_topics = server.list_topics("skills")
     assert "docker.md" in skills_topics
+
+
+async def test_fastmcp_server_exposes_only_two_read_only_tools(temp_vault: Path) -> None:
+    from techradar.mcp.server import READ_ONLY_TOOLS, build_fastmcp_server
+
+    mcp = build_fastmcp_server(temp_vault)
+    tools = await mcp.list_tools()
+    assert {t.name for t in tools} == READ_ONLY_TOOLS == {"search_notes", "read_note"}
+
+    search_res = await mcp.call_tool("search_notes", {"query": "Docker", "limit": 5})
+    assert "skills/docker.md" in str(search_res)
+
+    read_res = await mcp.call_tool("read_note", {"path": "skills/docker.md"})
+    assert "Docker Containers" in str(read_res)
+
+    with pytest.raises((ValueError, SecurityError, Exception)):
+        await mcp.call_tool("read_note", {"path": "../../etc/passwd"})
