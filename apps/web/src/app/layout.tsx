@@ -4,7 +4,7 @@ import Link from "next/link";
 import React from "react";
 import "./globals.css";
 import { Nav } from "@/components/nav";
-import { Orb } from "@/components/orb";
+import { GlobalOrbLauncher, Orb } from "@/components/orb";
 
 // Dynamic rendering ensures Next.js attaches the per-request CSP nonce from proxy.ts
 // to all framework hydration <script> tags on every page load (SEC-28).
@@ -64,6 +64,8 @@ export default async function RootLayout({
             {children}
           </main>
         </div>
+
+        <GlobalOrbLauncher />
       </body>
     </html>
   );

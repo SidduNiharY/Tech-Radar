@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { clsx } from "clsx";
 
 export type OrbState = "idle" | "listening" | "thinking" | "speaking";
@@ -49,10 +50,26 @@ export function Orb({
   className,
   label = "Talk to Jarvis",
 }: OrbProps): React.JSX.Element {
-  // Clamp audioLevel to [0, 1]
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReducedMotion(mq.matches);
+    const handler = (ev: MediaQueryListEvent) => setReducedMotion(ev.matches);
+    mq.addEventListener("change", handler);
+    return () => mq.removeEventListener("change", handler);
+  }, []);
+
   const clampedAudio = Math.max(0, Math.min(1, audioLevel));
 
-  // Determine radial gradient styling based on state
   const getGradient = (currentState: OrbState): string => {
     switch (currentState) {
       case "listening":
@@ -67,7 +84,6 @@ export function Orb({
     }
   };
 
-  // Determine glow shadow box-shadow
   const getGlow = (currentState: OrbState): string => {
     const audioGlowBoost = clampedAudio * 15;
     switch (currentState) {
@@ -83,7 +99,6 @@ export function Orb({
     }
   };
 
-  // Determine ring stroke color
   const getRingColor = (currentState: OrbState): string => {
     switch (currentState) {
       case "listening":
@@ -99,86 +114,81 @@ export function Orb({
   };
 
   const ringRadius = 42;
-  const reactiveScale = 1 + clampedAudio * 0.35;
+  const reactiveScale = reducedMotion ? 1 : 1 + clampedAudio * 0.35;
 
   const inner = (
     <>
-      {/* Outer Audio Frequency Rings */}
-      <svg
-        className={clsx(
-          "absolute inset-0 w-full h-full pointer-events-none overflow-visible",
-          state === "thinking" && "animate-spin"
-        )}
-        viewBox="0 0 100 100"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        style={{
-          transform: `scale(${reactiveScale})`,
-          transition: "transform 150ms ease-out",
-        }}
-      >
-        {/* Ambient Ring */}
-        <circle
-          cx="50"
-          cy="50"
-          r={ringRadius}
-          stroke={getRingColor(state)}
-          strokeWidth="1.5"
-          strokeDasharray={state === "thinking" ? "8 6" : "none"}
+      {!reducedMotion && (
+        <svg
+          aria-hidden="true"
           className={clsx(
-            state === "idle" && "opacity-40",
-            state === "listening" && "opacity-80",
-            state === "speaking" && "opacity-90"
+            "pointer-events-none absolute inset-0 h-full w-full overflow-visible",
+            state === "thinking" && "animate-spin"
           )}
-        />
-
-        {/* Audio Frequency Reactive Ring */}
-        {(state === "listening" || state === "speaking") && (
+          viewBox="0 0 100 100"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          style={{
+            transform: `scale(${reactiveScale})`,
+            transition: "transform 150ms ease-out",
+          }}
+        >
           <circle
             cx="50"
             cy="50"
-            r={ringRadius + 4 + clampedAudio * 6}
+            r={ringRadius}
             stroke={getRingColor(state)}
-            strokeWidth="1"
-            strokeDasharray="4 4"
-            className="animate-ping opacity-60 origin-center"
+            strokeWidth="1.5"
+            strokeDasharray={state === "thinking" ? "8 6" : "none"}
+            className={clsx(
+              state === "idle" && "opacity-40",
+              state === "listening" && "opacity-80",
+              state === "speaking" && "opacity-90"
+            )}
           />
-        )}
-      </svg>
+          {(state === "listening" || state === "speaking") && (
+            <circle
+              cx="50"
+              cy="50"
+              r={ringRadius + 4 + clampedAudio * 6}
+              stroke={getRingColor(state)}
+              strokeWidth="1"
+              strokeDasharray="4 4"
+              className="origin-center animate-ping opacity-60"
+            />
+          )}
+        </svg>
+      )}
 
-      {/* Pulsing Core Sphere */}
       <div
+        aria-hidden="true"
         className={clsx(
-          "w-3/4 h-3/4 rounded-full relative transition-all duration-300 flex items-center justify-center",
-          state === "idle" && "animate-orb-idle",
-          state === "listening" && "animate-orb-listening",
-          state === "thinking" && "animate-orb-thinking"
+          "relative flex h-3/4 w-3/4 items-center justify-center rounded-full transition-all duration-300",
+          !reducedMotion && state === "idle" && "animate-orb-idle",
+          !reducedMotion && state === "listening" && "animate-orb-listening",
+          !reducedMotion && state === "thinking" && "animate-orb-thinking"
         )}
         style={{
           background: getGradient(state),
-          boxShadow: getGlow(state),
+          boxShadow: reducedMotion ? "none" : getGlow(state),
         }}
       >
-        {/* Specular 3D Highlight */}
         <div
-          className="absolute inset-x-2 top-1 h-1/3 rounded-full opacity-60 pointer-events-none"
+          className="pointer-events-none absolute inset-x-2 top-1 h-1/3 rounded-full opacity-60"
           style={{
             background:
               "linear-gradient(to bottom, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0) 100%)",
           }}
         />
-
-        {/* Inner Core Spark */}
         <div
           className={clsx(
-            "w-2 h-2 rounded-full transition-opacity duration-200",
-            state === "listening" ? "bg-emerald-200 opacity-90 shadow-sm" : "bg-white opacity-40"
+            "h-2 w-2 rounded-full transition-opacity duration-200",
+            state === "listening"
+              ? "bg-emerald-200 opacity-90 shadow-sm"
+              : "bg-white opacity-40"
           )}
         />
       </div>
-
-      {/* Screen Reader Announcement */}
-      <span className="sr-only">Jarvis Voice Assistant ({state})</span>
     </>
   );
 
@@ -191,10 +201,12 @@ export function Orb({
     return (
       <span
         role="img"
-        aria-label={label}
+        aria-label={`${label} (${state})`}
+        data-state={state}
+        data-fallback={reducedMotion ? "2d" : "none"}
         style={sharedStyle}
         className={clsx(
-          "relative inline-flex items-center justify-center rounded-full p-0 transition-transform duration-300 select-none",
+          "relative inline-flex select-none items-center justify-center rounded-full p-0 transition-transform duration-300",
           className
         )}
       >
@@ -207,15 +219,43 @@ export function Orb({
     <button
       type="button"
       aria-label={label}
+      data-state={state}
+      data-fallback={reducedMotion ? "2d" : "none"}
       onClick={onClick}
       style={sharedStyle}
       className={clsx(
-        "relative flex items-center justify-center rounded-full p-0 transition-transform duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:ring-offset-2 focus:ring-offset-zinc-950 cursor-pointer select-none",
+        "relative flex cursor-pointer select-none items-center justify-center rounded-full p-0 transition-transform duration-300 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:ring-offset-2 focus:ring-offset-zinc-950",
         className
       )}
     >
       {inner}
     </button>
+  );
+}
+
+/**
+ * Floating global "Talk to Jarvis" orb button shown on every non-Jarvis screen
+ * (Phase 12 Task 11). Never requests microphone permissions on other pages;
+ * tapping navigates to `/jarvis`.
+ */
+export function GlobalOrbLauncher(): React.JSX.Element | null {
+  const pathname = usePathname();
+  const router = useRouter();
+
+  if (pathname === "/jarvis") {
+    return null;
+  }
+
+  return (
+    <div className="fixed bottom-20 right-4 z-40 md:bottom-6 md:right-6">
+      <Orb
+        state="idle"
+        size={48}
+        label="Talk to Jarvis"
+        onClick={() => router.push("/jarvis")}
+        className="rounded-full border border-indigo-400/30 bg-zinc-950/90 shadow-lg backdrop-blur-sm hover:scale-105"
+      />
+    </div>
   );
 }
 
