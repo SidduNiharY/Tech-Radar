@@ -21,11 +21,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from techradar.db.models import LiveSession, VoiceSession
+from techradar.db.models import LiveSession, PronunciationScore, VoiceMetrics, VoiceSession
+from techradar.english.grammar_check import GrammarIssue
+from techradar.practice.grammar import GrammarRule
 from techradar.voice import audio as audio_mod
 from techradar.voice import live_jobs
 from techradar.voice.live_jobs import (
+    LiveAnalysisEngines,
     UnsafeAudio,
+    analyse_live_audio,
     analyse_live_session,
     cleanup_live_audio,
     decode_live,
@@ -35,6 +39,8 @@ from techradar.voice.live_jobs import (
     scan_live_sessions,
     shadowing_pitch,
 )
+from techradar.voice.transcribe import Transcript, Word
+from tests.fakes import FakeCompleter, FakePhonemeModel, FakeTranscriber
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
 SHADOW = {"partial": True, "mode": "shadowing"}
@@ -320,3 +326,173 @@ async def test_one_failing_session_stops_nothing(session: AsyncSession, tmp_path
     assert len(ids) == 2  # both recorded, their audio marked refused
     rows = (await session.scalars(select(VoiceSession).where(VoiceSession.id.in_(ids)))).all()
     assert all((r.transcript or {}).get("audio_refused") for r in rows)
+
+
+# --- Phase 6 post-session analysis helper (100% offline with mock Protocols) -----------------
+
+
+class _FakeGrammar:
+    def __init__(self, issues: list[GrammarIssue] | None = None, *, fail: bool = False) -> None:
+        self._issues = issues or []
+        self._fail = fail
+        self.calls: list[str] = []
+
+    async def check(self, text: str) -> list[GrammarIssue]:
+        self.calls.append(text)
+        if self._fail:
+            raise RuntimeError("LanguageTool unreachable")
+        return list(self._issues)
+
+
+class _InMemoryAsyncSession:
+    """Minimal AsyncSession stub for offline analyse_live_session unit tests."""
+
+    def __init__(self) -> None:
+        self.added: list[Any] = []
+        self._next_id = 1
+
+    def add(self, obj: Any) -> None:
+        self.added.append(obj)
+
+    async def flush(self) -> None:
+        for obj in self.added:
+            if isinstance(obj, VoiceSession) and getattr(obj, "id", None) is None:
+                obj.id = self._next_id
+                self._next_id += 1
+
+
+async def test_analyse_live_audio_runs_phase6_pipeline_offline() -> None:
+    wav = _sine(220, seconds=3.0)
+    transcript = Transcript(
+        text="um he have a apple in world",
+        words=[
+            Word(text="um", start=0.1, end=0.3, prob=0.9),
+            Word(text="he", start=0.4, end=0.6, prob=0.95),
+            Word(text="have", start=0.7, end=1.0, prob=0.95),
+            Word(text="a", start=1.1, end=1.2, prob=0.9),
+            Word(text="apple", start=1.3, end=1.7, prob=0.9),
+            Word(text="world", start=1.8, end=2.4, prob=0.9),
+        ],
+        lang="en",
+        duration_s=3.0,
+    )
+    grammar = _FakeGrammar(
+        [
+            GrammarIssue(
+                rule_id="EN_A_VS_AN",
+                message="Use 'an' before vowel sound.",
+                offset=11,
+                length=1,
+                replacements=["an"],
+                category="Grammar",
+                rule=GrammarRule.ARTICLES,
+            )
+        ]
+    )
+    completer = FakeCompleter(
+        ['{"summary": "Good clarity, watch articles.", "drill": "Practice a vs an."}']
+    )
+    engines = LiveAnalysisEngines(
+        transcriber=FakeTranscriber(transcript),
+        phoneme_model=FakePhonemeModel(prob=0.35),
+        grammar=grammar,
+        completer=completer,
+    )
+
+    result = await analyse_live_audio(wav, transcript, engines)
+    assert not result.no_speech
+    assert len(result.peaks) == 800
+    assert result.metrics is not None and result.metrics.filler_count == 1
+    assert result.grammar_issue_count == 1
+    assert result.grammar_rules == ["articles"]
+    assert any(ws.word == "world" and ws.flagged for ws in result.word_scores)
+    assert len(result.fixes) <= 3 and result.fixes[0].kind == "grammar"
+    assert result.feedback is not None and "articles" in result.feedback.summary
+
+
+async def test_analyse_live_audio_handles_no_speech_and_grammar_outage() -> None:
+    silent = Transcript(text="", words=[], lang="en", duration_s=2.0)
+    engines_silent = LiveAnalysisEngines(transcriber=FakeTranscriber(silent))
+    res_silent = await analyse_live_audio(_sine(220, 2.0), silent, engines_silent)
+    assert res_silent.no_speech is True
+    assert res_silent.metrics is None
+
+    spoken = Transcript(
+        text="hello there world today",
+        words=[
+            Word(text="hello", start=0.1, end=0.4, prob=0.9),
+            Word(text="there", start=0.5, end=0.8, prob=0.9),
+            Word(text="world", start=0.9, end=1.3, prob=0.9),
+            Word(text="today", start=1.4, end=1.8, prob=0.9),
+        ],
+        lang="en",
+        duration_s=2.0,
+    )
+    engines_down = LiveAnalysisEngines(
+        transcriber=FakeTranscriber(spoken),
+        phoneme_model=FakePhonemeModel(prob=0.9),
+        grammar=_FakeGrammar(fail=True),
+    )
+    res_down = await analyse_live_audio(_sine(220, 2.0), spoken, engines_down)
+    assert not res_down.no_speech
+    assert res_down.grammar_issue_count == 0
+    assert res_down.metrics is not None
+
+
+async def test_analyse_live_session_persists_phase6_rows_from_single_private_copy(
+    tmp_path: Path,
+) -> None:
+    _session(tmp_path, "live-p6", {"partial": False, "mode": "conversation"})
+    files = inspect_session(tmp_path, "live-p6")
+    assert not isinstance(files, str)
+
+    seen_paths: list[Path] = []
+    transcript = Transcript(
+        text="hello there world",
+        words=[
+            Word(text="hello", start=0.1, end=0.4, prob=0.95),
+            Word(text="there", start=0.5, end=0.8, prob=0.95),
+            Word(text="world", start=0.9, end=1.4, prob=0.95),
+        ],
+        lang="en",
+        duration_s=2.0,
+    )
+
+    class TrackingTranscriber:
+        def transcribe(self, path: Path) -> Transcript:
+            seen_paths.append(path)
+            assert path.parent != tmp_path / "live-p6"
+            assert path.read_bytes() == b"OggS-user"
+            return transcript
+
+    def decode(path: Path) -> np.ndarray:
+        seen_paths.append(path)
+        return _sine(220, 2.0)
+
+    engines = LiveAnalysisEngines(
+        transcriber=TrackingTranscriber(),
+        phoneme_model=FakePhonemeModel(prob=0.8),
+        grammar=_FakeGrammar([]),
+        completer=FakeCompleter(['{"summary": "Great session.", "drill": "Keep speaking."}']),
+    )
+    fake_session = _InMemoryAsyncSession()
+    vid = await analyse_live_session(
+        fake_session,  # type: ignore[arg-type]
+        files,
+        now=NOW,
+        decode=decode,
+        probe=_ok,
+        engines=engines,
+    )
+    assert vid == 1
+    # Decode and transcribe MUST read the exact same private copy (SEC-57 TOCTOU), now deleted.
+    assert len(seen_paths) == 2 and seen_paths[0] == seen_paths[1]
+    assert not seen_paths[0].parent.exists()
+
+    voice_rows = [o for o in fake_session.added if isinstance(o, VoiceSession)]
+    metric_rows = [o for o in fake_session.added if isinstance(o, VoiceMetrics)]
+    pron_rows = [o for o in fake_session.added if isinstance(o, PronunciationScore)]
+    assert len(voice_rows) == 1 and voice_rows[0].peaks is not None
+    assert voice_rows[0].transcript["text"] == "hello there world"
+    assert len(metric_rows) == 1 and metric_rows[0].session_id == 1
+    assert len(pron_rows) == 3
