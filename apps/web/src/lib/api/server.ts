@@ -162,10 +162,12 @@ export function sanitizeUploadFilename(rawName: string): string {
 
 export interface UpstreamFetchOptions {
   method?: string;
-  body?: BodyInit | null;
+  body?: BodyInit | ReadableStream<Uint8Array> | null;
+  duplex?: "half";
   contentType?: string;
   extraHeaders?: Record<string, string>;
   timeoutMs?: number;
+  signal?: AbortSignal;
   request?: NextRequest | Request;
   forwardSession?: boolean;
   env?: Record<string, string | undefined>;
@@ -204,17 +206,24 @@ export async function upstreamFetch(
   const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const combinedSignal = options.signal
+    ? AbortSignal.any([controller.signal, options.signal])
+    : controller.signal;
 
   const fetchFn = options.fetchImpl ?? fetch;
   try {
-    return await fetchFn(`${baseUrl}${safePath}`, {
+    const init: RequestInit & { duplex?: "half" } = {
       method: options.method ?? "GET",
       headers,
-      body: options.body ?? undefined,
+      body: (options.body as BodyInit | null | undefined) ?? undefined,
       cache: "no-store",
       redirect: "error",
-      signal: controller.signal,
-    });
+      signal: combinedSignal,
+    };
+    if (options.duplex) {
+      init.duplex = options.duplex;
+    }
+    return await fetchFn(`${baseUrl}${safePath}`, init);
   } finally {
     clearTimeout(timer);
   }

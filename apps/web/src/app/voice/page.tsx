@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Volume2 } from "lucide-react";
+import Link from "next/link";
+import { Mic, RefreshCw, Volume2 } from "lucide-react";
 import { apiFetch, BffClientError } from "@/lib/api/client";
 import type { VoiceReport, VoiceSessionOut } from "@/lib/api/types";
 import {
@@ -106,14 +107,23 @@ export default function VoicePage(): React.JSX.Element {
         title="Voice Coaching"
         subtitle="Speaking pace, filler breakdown, pronunciation scores, and kept recordings."
         actions={
-          <button
-            type="button"
-            onClick={() => void loadSessions()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-300 hover:border-zinc-700"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/voice/live"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 font-mono text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+            >
+              <Mic className="h-3.5 w-3.5" />
+              Live Coach
+            </Link>
+            <button
+              type="button"
+              onClick={() => void loadSessions()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-300 hover:border-zinc-700"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
         }
       />
 

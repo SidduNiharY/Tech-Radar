@@ -26,3 +26,31 @@ def test_changed_skill_fails():
         )
     }
     assert skill_problems(FIXTURES / "skills_changed", allow) == ["helper: changed"]
+
+
+def test_node_modules_bundled_skills_ignored(tmp_path: Path):
+    bundled = (
+        tmp_path
+        / "apps"
+        / "web"
+        / "node_modules"
+        / "playwright-core"
+        / "lib"
+        / "tools"
+        / "skills"
+        / "playwright-cli"
+    )
+    bundled.mkdir(parents=True)
+    (bundled / "SKILL.md").write_text("# Bundled Playwright CLI Skill\n", encoding="utf-8")
+
+    root_nm = tmp_path / "node_modules" / "some-dep" / "dep-skill"
+    root_nm.mkdir(parents=True)
+    (root_nm / "SKILL.md").write_text("# Bundled Dep Skill\n", encoding="utf-8")
+
+    assert skill_problems(tmp_path, {}) == []
+
+    rogue = tmp_path / "skills" / "rogue-skill"
+    rogue.mkdir(parents=True)
+    (rogue / "SKILL.md").write_text("# Unvetted Rogue Skill\n", encoding="utf-8")
+
+    assert skill_problems(tmp_path, {}) == ["rogue-skill: not allowed"]

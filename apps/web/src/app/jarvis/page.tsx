@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   CheckCircle2,
   Clock,
+  Mic,
   Play,
   RefreshCw,
   RotateCcw,
@@ -24,7 +26,10 @@ import {
   type NormalizedTicket,
   type TicketResponse,
 } from "@/lib/api/types";
-import { WakeWordDetector } from "@/lib/wakeword/detector";
+import {
+  OfflineWakeWordEngine,
+  type WakeWordEngineStatus,
+} from "@/lib/wakeword";
 import { Orb, type OrbState } from "@/components/orb";
 import {
   ListeningLight,
@@ -64,6 +69,9 @@ export default function JarvisPage(): React.JSX.Element {
   const [orbState, setOrbState] = useState<OrbState>("idle");
   const [listeningState, setListeningState] = useState<ListeningState>("off");
   const [wakeEnabled, setWakeEnabled] = useState(false);
+  const [wakeEngineStatus, setWakeEngineStatus] =
+    useState<WakeWordEngineStatus>("idle");
+  const [wakeFallbackNote, setWakeFallbackNote] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
 
   const [transcriptInput, setTranscriptInput] = useState("");
@@ -84,7 +92,7 @@ export default function JarvisPage(): React.JSX.Element {
     destructive: boolean;
   } | null>(null);
 
-  const detectorRef = useRef<WakeWordDetector | null>(null);
+  const detectorRef = useRef<OfflineWakeWordEngine | null>(null);
   const slowPollTimerRef = useRef<number | null>(null);
 
   const loadWrites = useCallback(async () => {
@@ -104,15 +112,17 @@ export default function JarvisPage(): React.JSX.Element {
     void loadWrites();
   }, [loadWrites]);
 
-  // Initialize local WakeWordDetector once and clean up tracks on unmount.
+  // Initialize offline same-origin ('self') ONNX wake-word engine and clean up tracks on unmount.
   useEffect(() => {
-    const detector = new WakeWordDetector({
+    const engine = new OfflineWakeWordEngine({
       onListeningStateChange: (next) => setListeningState(next),
+      onStatusChange: (status) => setWakeEngineStatus(status),
+      onFallback: (reason) => setWakeFallbackNote(reason),
       onWake: () => setOrbState("listening"),
     });
-    detectorRef.current = detector;
+    detectorRef.current = engine;
     return () => {
-      detector.stop();
+      engine.stop();
       if (slowPollTimerRef.current !== null) {
         window.clearTimeout(slowPollTimerRef.current);
       }
@@ -123,8 +133,10 @@ export default function JarvisPage(): React.JSX.Element {
   useEffect(() => {
     if (!voiceTicket) {
       setVoiceTicketLeft(0);
+      detectorRef.current?.resume();
       return;
     }
+    detectorRef.current?.pause();
     const update = () => {
       const left = Math.max(
         0,
@@ -150,16 +162,23 @@ export default function JarvisPage(): React.JSX.Element {
   const handleWakeToggle = useCallback(
     async (nextEnabled: boolean) => {
       setWakeEnabled(nextEnabled);
-      const detector = detectorRef.current;
-      if (!detector) return;
+      setWakeFallbackNote(null);
+      const engine = detectorRef.current;
+      if (!engine) return;
       if (!nextEnabled || isMuted) {
-        detector.stop();
+        engine.stop();
         return;
       }
       if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          detector.start(stream);
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+          await engine.start(stream);
         } catch {
           setListeningState("off");
           setStatusMsg("Microphone permission unavailable for local wake detection.");
@@ -195,11 +214,22 @@ export default function JarvisPage(): React.JSX.Element {
       setStatusMsg(`Session #${res.session_id} started (${device}).`);
       return res.session_id;
     } catch (err) {
-      setError(
-        err instanceof BffClientError
-          ? err.detail
-          : "Failed to start Jarvis session."
-      );
+      if (err instanceof BffClientError && err.status === 409) {
+        setError("Jarvis is already talking on another device.");
+      } else if (
+        err instanceof BffClientError &&
+        (err.status === 503 || err.status === 504)
+      ) {
+        setError(
+          "The server is off or in Windows right now, so Jarvis isn't available."
+        );
+      } else {
+        setError(
+          err instanceof BffClientError
+            ? err.detail
+            : "Failed to start Jarvis session."
+        );
+      }
       return null;
     }
   };
@@ -480,6 +510,13 @@ export default function JarvisPage(): React.JSX.Element {
         subtitle="Session-scoped voice and text assistant with slow-turn polling and SEC-56 confirmation tickets."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/voice/live"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-200 hover:border-zinc-700"
+            >
+              <Mic className="h-3.5 w-3.5" />
+              Live Coach
+            </Link>
             <ListeningLight state={listeningState} />
             <MuteSwitch isMuted={isMuted} onToggleMute={handleMuteToggle} />
           </div>
@@ -578,6 +615,16 @@ export default function JarvisPage(): React.JSX.Element {
       </section>
 
       <WakeToggle enabled={wakeEnabled} onToggle={(val) => void handleWakeToggle(val)} />
+
+      {wakeEnabled && wakeFallbackNote && (
+        <div
+          role="status"
+          data-wake-status={wakeEngineStatus}
+          className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 text-xs text-amber-200"
+        >
+          {wakeFallbackNote}
+        </div>
+      )}
 
       {/* 10s Voice Confirmation Ticket */}
       {voiceTicket && (
