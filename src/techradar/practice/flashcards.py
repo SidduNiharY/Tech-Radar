@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, cast, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import Chunk, Flashcard, UserSettings
@@ -86,8 +87,18 @@ def validate_fsrs_params(raw: Any) -> tuple[float, ...] | None:
 
 
 async def load_fsrs_params(session: AsyncSession) -> tuple[float, ...] | None:
-    """Load and validate `user_settings['fsrs_params']`; return None when missing or invalid."""
-    row = await session.get(UserSettings, FSRS_PARAMS_KEY)
+    """Load and validate `user_settings['fsrs_params']`; return None when missing/denied/invalid."""
+    try:
+        begin_nested = getattr(session, "begin_nested", None)
+        if callable(begin_nested):
+            async with begin_nested():
+                row = await session.get(UserSettings, FSRS_PARAMS_KEY)
+        else:
+            row = await session.get(UserSettings, FSRS_PARAMS_KEY)
+    except SQLAlchemyError:
+        # Least-privilege callers (e.g. `tr_bot`, SEC-50) lack SELECT on `user_settings`;
+        # the savepoint isolates the error so the outer rating transaction stays intact.
+        return None
     if row is None or not hasattr(row, "value"):
         return None
     return validate_fsrs_params(row.value)

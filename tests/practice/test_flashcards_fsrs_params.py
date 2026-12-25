@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import DBAPIError
 
 from techradar.db.models import Flashcard, UserSettings
 from techradar.practice.flashcards import (
@@ -211,3 +212,101 @@ async def test_rate_card_reads_fsrs_params_from_user_settings() -> None:
     session_bad = _FakeSession(card=card_fallback, setting=bad_setting)
     assert await rate_card(session_bad, 2, 3, NOW) == "rated"  # type: ignore[arg-type]
     assert card_fallback.fsrs_card["stability"] == pytest.approx(DEFAULT_WEIGHTS[2], abs=1e-4)
+
+
+class _SavepointSession:
+    """Fake AsyncSession modeling PostgreSQL savepoint behavior for least-privilege roles."""
+
+    def __init__(
+        self,
+        *,
+        card: Flashcard | None = None,
+        setting: UserSettings | None = None,
+        deny_settings: bool = False,
+    ) -> None:
+        self._card = card
+        self._setting = setting
+        self._deny_settings = deny_settings
+        self.savepoint_entered = False
+        self.savepoint_rolled_back = False
+        self.savepoint_committed = False
+        self.flushed = False
+        self.outer_healthy = True
+
+    def begin_nested(self) -> Any:
+        session = self
+
+        class _Savepoint:
+            async def __aenter__(self) -> _Savepoint:
+                session.savepoint_entered = True
+                return self
+
+            async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+                if exc_type is not None:
+                    session.savepoint_rolled_back = True
+                else:
+                    session.savepoint_committed = True
+                return False
+
+        return _Savepoint()
+
+    async def get(self, entity: type, ident: Any) -> Any:
+        if entity is UserSettings and ident == FSRS_PARAMS_KEY:
+            if self._deny_settings:
+                raise DBAPIError(
+                    "SELECT value FROM techradar.user_settings WHERE key = $1",
+                    {"key": FSRS_PARAMS_KEY},
+                    PermissionError("permission denied for table user_settings"),
+                )
+            return self._setting
+        if entity is Flashcard and self._card is not None and self._card.id == ident:
+            if not self.outer_healthy:
+                raise RuntimeError("outer transaction aborted")
+            return self._card
+        return None
+
+    async def flush(self) -> None:
+        self.flushed = True
+
+
+async def test_load_fsrs_params_savepoint_handles_tr_bot_permission_denied() -> None:
+    card = Flashcard(
+        id=3,
+        front="Q",
+        back="A",
+        source_kind="manual",
+        due=NOW,
+        first_shown_at=NOW,
+        fsrs_card=new_card_state(NOW)[0],
+        retired=False,
+    )
+    session = _SavepointSession(card=card, deny_settings=True)
+
+    assert await rate_card(session, 3, 3, NOW) == "rated"  # type: ignore[arg-type]
+    assert session.savepoint_entered is True
+    assert session.savepoint_rolled_back is True
+    assert session.savepoint_committed is False
+    assert session.outer_healthy is True
+    assert session.flushed is True
+    assert card.fsrs_card["stability"] == pytest.approx(DEFAULT_WEIGHTS[2], abs=1e-4)
+
+
+async def test_load_fsrs_params_savepoint_commits_when_settings_readable() -> None:
+    card = Flashcard(
+        id=4,
+        front="Q",
+        back="A",
+        source_kind="manual",
+        due=NOW,
+        first_shown_at=NOW,
+        fsrs_card=new_card_state(NOW)[0],
+        retired=False,
+    )
+    setting = UserSettings(key=FSRS_PARAMS_KEY, value=CUSTOM_PARAMS, updated_at=NOW)
+    session = _SavepointSession(card=card, setting=setting)
+
+    assert await rate_card(session, 4, 3, NOW) == "rated"  # type: ignore[arg-type]
+    assert session.savepoint_entered is True
+    assert session.savepoint_rolled_back is False
+    assert session.savepoint_committed is True
+    assert card.fsrs_card["stability"] == pytest.approx(7.0, abs=1e-4)
