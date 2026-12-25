@@ -1,16 +1,36 @@
 from __future__ import annotations
 
-import html
 import re
-from datetime import datetime
+import urllib.parse
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
 
+import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from techradar.db.models import Alert, ExamWatch
+from techradar.exams.watcher import clean_exam_notice_title as _strip_notice_markup
 from techradar.messaging.outbox import enqueue_message
-from techradar.security.text import sanitize_text
+
+_SAFE_WATCH_UUID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+ALLOWED_CHANGEDETECTION_HOSTS = frozenset({"changedetection", "127.0.0.1", "localhost"})
+
+
+def validate_changedetection_base_url(base_url: str) -> str:
+    """Ensure `base_url` points strictly to the internal changedetection service."""
+    parsed = urllib.parse.urlsplit(base_url.strip())
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("changedetection base_url must use http or https")
+    if parsed.username or parsed.password:
+        raise ValueError("userinfo is forbidden in changedetection base_url")
+    host = (parsed.hostname or "").lower()
+    if host not in ALLOWED_CHANGEDETECTION_HOSTS:
+        raise ValueError(f"disallowed changedetection host: {host!r}")
+    return base_url.strip().rstrip("/")
+
 
 TRAILING_DATE_RE = re.compile(
     r"[-–—|:/,]?\s*"
@@ -37,38 +57,15 @@ TRAILING_DATE_RE = re.compile(
 def clean_exam_notice_title(title: str) -> str:
     """Clean noise, trailing dates, and excessive whitespace from an exam notice headline.
 
-    Preserves Indian language characters and exam acronyms (e.g. SSC CGL, IBPS RRB, GATE, UPSC)
-    while stripping scripts, styles, raw HTML tags, embedded URLs, and trailing dates.
+    Reuses `techradar.exams.watcher.clean_exam_notice_title` to strip scripts, styles, raw HTML
+    tags, embedded URLs, and control/bidi characters while preserving Indic scripts and exam
+    acronyms, then strips trailing dates and separator noise.
     """
-    if not title:
+    text = _strip_notice_markup(title)
+    if not text:
         return ""
-
-    text = html.unescape(title)
-    # Strip script, style, and iframe tags along with their contents
-    text = re.sub(r"(?is)<script[^>]*>.*?</script>", " ", text)
-    text = re.sub(r"(?is)<style[^>]*>.*?</style>", " ", text)
-    text = re.sub(r"(?is)<iframe[^>]*>.*?</iframe>", " ", text)
-    # Strip all remaining HTML tags
-    text = re.sub(r"<[^>]+>", " ", text)
-    # Strip embedded URLs from notice headline
-    text = re.sub(r"(?i)\b(?:https?://|www\.|javascript:)\S+", "", text)
-    # Strip external domain references from notice headline
-    text = re.sub(
-        r"(?i)\b[a-zA-Z0-9.-]+\.(?:com|org|net|io|site|xyz|info|biz|co|cc|online)\b/?\S*",
-        "",
-        text,
-    )
-    # Strip angle brackets to prevent any HTML tag reconstruction
-    text = text.replace("<", "").replace(">", "")
-    # Sanitize unicode control/bidi characters while preserving Indic scripts
-    text = sanitize_text(text)
-    # Collapse whitespace
-    text = re.sub(r"\s+", " ", text).strip()
-    # Strip trailing dates
     text = TRAILING_DATE_RE.sub("", text)
-    # Strip trailing separator noise
     text = text.rstrip(" -–—|:/,")
-    # Collapse whitespace again after date/separator removal
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -79,6 +76,85 @@ class ChangeEvent(BaseModel):
     title: str
     url: str
     changed_at: datetime
+
+
+def parse_changedetection_watches(
+    payload: Mapping[str, Any],
+    since: datetime,
+) -> list[ChangeEvent]:
+    """Parse changedetection `/api/v1/watch` JSON into sanitized `ChangeEvent` objects.
+
+    Filters strictly to watches with `last_changed` after `since`. Titles are passed through
+    `clean_exam_notice_title` so zero raw HTML or embedded links propagate.
+    """
+    since_utc = since.replace(tzinfo=UTC) if since.tzinfo is None else since.astimezone(UTC)
+    events: list[ChangeEvent] = []
+    for watch_uuid, info in payload.items():
+        if not isinstance(watch_uuid, str) or not isinstance(info, Mapping):
+            continue
+        raw_changed = info.get("last_changed")
+        if raw_changed is None or isinstance(raw_changed, bool):
+            continue
+        try:
+            ts = float(raw_changed)
+        except TypeError, ValueError:
+            continue
+        if ts <= 0:
+            continue
+        changed_at = datetime.fromtimestamp(ts, tz=UTC)
+        if changed_at <= since_utc:
+            continue
+        raw_title = str(info.get("title") or "")
+        raw_url = str(info.get("url") or "").strip()
+        events.append(
+            ChangeEvent(
+                watch_uuid=watch_uuid,
+                title=clean_exam_notice_title(raw_title),
+                url=raw_url,
+                changed_at=changed_at,
+            )
+        )
+    events.sort(key=lambda e: e.changed_at)
+    return events
+
+
+async def poll_changes(
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str,
+    since: datetime,
+) -> list[ChangeEvent]:
+    """Poll changedetection.io `/api/v1/watch` and return watches changed after `since`."""
+    root = validate_changedetection_base_url(base_url)
+    resp = await client.get(
+        f"{root}/api/v1/watch",
+        headers={"x-api-key": api_key},
+        follow_redirects=False,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    if not isinstance(payload, Mapping):
+        return []
+    return parse_changedetection_watches(payload, since)
+
+
+async def fetch_watch_snapshot_title(
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str,
+    watch_uuid: str,
+) -> str:
+    """Fetch a watch's latest snapshot text and sanitize it through `clean_exam_notice_title`."""
+    if not _SAFE_WATCH_UUID_RE.fullmatch(watch_uuid):
+        raise ValueError("invalid watch_uuid")
+    root = validate_changedetection_base_url(base_url)
+    resp = await client.get(
+        f"{root}/api/v1/watch/{watch_uuid}/history/latest",
+        headers={"x-api-key": api_key},
+        follow_redirects=False,
+    )
+    resp.raise_for_status()
+    return clean_exam_notice_title(resp.text[:2000])
 
 
 def render_alert(e: ChangeEvent) -> str:
