@@ -1,7 +1,11 @@
-# The scheduler is pure Python behind the CardScheduler Protocol: `fsrs` (py-fsrs) is not an
-# approved dependency, so a server that approves it can inject its scheduler with set_scheduler.
+# The scheduler is pure Python behind the CardScheduler Protocol so containers without `fsrs`
+# (e.g. `api`, `bot`) never need the optimizer dependency at runtime. Validated FSRS-6
+# `fsrs_params` (21 finite floats within bounds) from `user_settings` are applied cleanly when
+# present, falling back to default FSRS weights when missing or invalid.
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -10,10 +14,83 @@ from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from techradar.db.models import Chunk, Flashcard
+from techradar.db.models import Chunk, Flashcard, UserSettings
 from techradar.feedback.signals import TargetKind, feedback_buttons
 from techradar.messaging.outbox import Button, enqueue_message
-from techradar.practice.fsrs import Card, Rating, schedule_card
+from techradar.practice.fsrs import DEFAULT_WEIGHTS, Card, Rating, schedule_card
+
+FSRS_PARAMS_KEY = "fsrs_params"
+FSRS6_PARAM_COUNT = 21
+# Bounds matching fsrs==6.3.4 (fsrs.scheduler.LOWER_BOUNDS_PARAMETERS / UPPER_BOUNDS_PARAMETERS).
+FSRS6_LOWER_BOUNDS: tuple[float, ...] = (
+    0.001,
+    0.001,
+    0.001,
+    0.001,
+    1.0,
+    0.001,
+    0.001,
+    0.001,
+    0.0,
+    0.0,
+    0.001,
+    0.001,
+    0.001,
+    0.001,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.1,
+)
+FSRS6_UPPER_BOUNDS: tuple[float, ...] = (
+    100.0,
+    100.0,
+    100.0,
+    100.0,
+    10.0,
+    4.0,
+    4.0,
+    0.75,
+    4.5,
+    0.8,
+    3.5,
+    5.0,
+    0.25,
+    0.9,
+    4.0,
+    1.0,
+    6.0,
+    2.0,
+    2.0,
+    0.8,
+    0.8,
+)
+
+
+def validate_fsrs_params(raw: Any) -> tuple[float, ...] | None:
+    """Validate FSRS-6 parameters (21 finite non-bool floats within bounds), or return None."""
+    if not isinstance(raw, (list, tuple)) or len(raw) != FSRS6_PARAM_COUNT:
+        return None
+    validated: list[float] = []
+    for item, lo, hi in zip(raw, FSRS6_LOWER_BOUNDS, FSRS6_UPPER_BOUNDS, strict=True):
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            return None
+        val = float(item)
+        if not math.isfinite(val) or val < lo or val > hi:
+            return None
+        validated.append(val)
+    return tuple(validated)
+
+
+async def load_fsrs_params(session: AsyncSession) -> tuple[float, ...] | None:
+    """Load and validate `user_settings['fsrs_params']`; return None when missing or invalid."""
+    row = await session.get(UserSettings, FSRS_PARAMS_KEY)
+    if row is None or not hasattr(row, "value"):
+        return None
+    return validate_fsrs_params(row.value)
 
 
 class CardRow(BaseModel):
@@ -44,6 +121,9 @@ class CardScheduler(Protocol):
 class DefaultFSRSScheduler:
     """Pure Python deterministic FSRS scheduler implementing CardScheduler."""
 
+    def __init__(self, fsrs_params: Sequence[float] | None = None) -> None:
+        self._fsrs_params = validate_fsrs_params(fsrs_params)
+
     def new_card(self, now: datetime) -> tuple[dict[str, Any], datetime]:
         card = Card(due=now)
         return card.to_dict(), now
@@ -53,9 +133,19 @@ class DefaultFSRSScheduler:
         state: dict[str, Any],
         rating: Literal[1, 2, 3, 4],
         now: datetime,
+        *,
+        fsrs_params: Sequence[float] | None = None,
     ) -> tuple[dict[str, Any], datetime]:
         card = Card.from_dict(state) if state else Card(due=now)
-        updated = schedule_card(card, Rating(rating), now)
+        weights = (
+            validate_fsrs_params(fsrs_params) if fsrs_params is not None else self._fsrs_params
+        )
+        updated = schedule_card(
+            card,
+            Rating(rating),
+            now,
+            weights=weights if weights is not None else DEFAULT_WEIGHTS,
+        )
         return updated.to_dict(), updated.due
 
 
@@ -80,8 +170,12 @@ def review_card(
     state: dict[str, Any],
     rating: Literal[1, 2, 3, 4],
     now: datetime,
+    *,
+    fsrs_params: Sequence[float] | None = None,
 ) -> tuple[dict[str, Any], datetime]:
     """Computes updated state dictionary and next due date based on review rating."""
+    if isinstance(_scheduler, DefaultFSRSScheduler):
+        return _scheduler.review_card(state, rating, now, fsrs_params=fsrs_params)
     return _scheduler.review_card(state, rating, now)
 
 
@@ -232,7 +326,8 @@ async def rate_card(
         return "not_found"
     if card.due > now and card.first_shown_at is not None and card.fsrs_card.get("last_review"):
         return "already_rated"
-    state, due = review_card(dict(card.fsrs_card or {}), rating, now)
+    fsrs_params = await load_fsrs_params(session)
+    state, due = review_card(dict(card.fsrs_card or {}), rating, now, fsrs_params=fsrs_params)
     card.fsrs_card = state
     card.due = due
     if card.first_shown_at is None:
