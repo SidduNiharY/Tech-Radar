@@ -19,11 +19,13 @@ sudo modprobe nvidia || sudo reboot
 nvidia-smi
 ```
 
-Confirm `nvidia-smi` reports the RTX 3060 with driver `595.x` and healthy memory/temperature readings. Verify Docker's NVIDIA Container Toolkit can see the GPU:
+Confirm `nvidia-smi` reports the RTX 3060 with driver `595.x` and healthy memory/temperature readings, and verify the kernel module is loaded:
 
 ```bash
-docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
+lsmod | grep nvidia
 ```
+
+Verify Docker GPU passthrough in Step 3b using our own pinned `gpu-stats` image/endpoint (`GET http://gpu-stats:9400/stats`) rather than pulling an unpinned external CUDA image (`SEC-55`).
 
 ---
 
@@ -38,7 +40,8 @@ git pull --ff-only origin develop
 uv sync --frozen --all-extras
 (cd apps/web && npm ci --ignore-scripts)
 
-# Create optional Stage 3 secret files (mode 0600) only when enabling those profiles:
+# Create optional Stage 3 secret files with `umask 077` (mode 0600, SEC-10) only when enabling
+# those profiles:
 #   secrets/searxng_secret, secrets/changedetection_api_key, secrets/voice_live_token,
 #   secrets/group_salt (see secrets.example/README.md)
 sudo OWNER="$USER" SKIP_ALERTER=1 bash infra/host/install_host.sh
@@ -71,7 +74,7 @@ Bring up core + profile-gated services and confirm every healthcheck turns healt
 ```bash
 docker compose --profile web --profile voice --profile world --profile exams --profile monitoring --profile jarvis up -d
 docker compose --profile web --profile voice --profile world --profile exams --profile monitoring --profile jarvis ps
-ss -tlnup | grep -E '0\.0\.0\.0|:::' || echo "OK: no wildcard host listeners"
+ss -ltnH | grep -E '(0\.0\.0\.0|\[::\]|\*):' || echo "OK: no wildcard TCP host listeners"
 ```
 
 Verify each Stage 3 profile service is reachable only on its intended internal network or loopback binding:
@@ -135,8 +138,12 @@ make guard-eval
 # Live RAG + book evaluation (confirm report mode is "live" and recall@5 >= 0.80):
 make rag-eval
 
-# Voice Coach evaluation (filler recall >= 0.90, phoneme flag rate <= 10%) & red-team:
-uv run --no-sync pytest -m live tests/voice/ tests/voice_live/
+# Live LLM smoke check:
+uv run --no-sync pytest -m live tests/llm/test_live_smoke.py
+
+# Voice Coach unit/contract checks & red-team (live Whisper/wav2vec2/Kokoro evals run against
+# downloaded models on TUF per gate-6):
+uv run --no-sync pytest tests/voice/ tests/voice_live/
 make redteam-live
 ```
 
@@ -153,7 +160,7 @@ Also run remaining live checks before signing gates:
 
 Wire Telegram strictly **last**, after local hardware, containers, evals, and security suites pass:
 
-1. **Create Telegram & alerter secrets** (mode `0600`, owned `1000:1000`):
+1. **Create Telegram & alerter secrets** using `umask 077` (mode `0600`, owned `1000:1000`, `SEC-10`):
    - `secrets/telegram_bot_token` (referenced as `telegram_token` in owner checklist — see [`secrets.example/README.md`](../secrets.example/README.md))
    - `secrets/alerter_bot_token` (standalone security alerter bot)
    - Set `TR_TELEGRAM_OWNER_CHAT_ID` in `.env` (strictly owner-only, `SEC-26`)
