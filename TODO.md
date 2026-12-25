@@ -1,6 +1,6 @@
 # TechRadar Brain: TODO
 
-**Status date:** 2026-12-19 · **Branch:** `develop` @ `68cf44f` (protected integration branch; PRs #2–#11 merged; `main` updates only via gate-verified PR) · **Rough progress:** backend phases 1–12 + Next.js 16.5.3 web app + 9/9 hardened containers (0 HIGH / 0 CRIT) + 0 OSV CVEs (Python+npm) consolidated; see [`PROGRESS.md`](PROGRESS.md) for the live phase & TUF ledger; live/internet/owner checks and Stage 3 external engine approvals next.
+**Status date:** 2026-12-25 · **Branch:** `develop` (protected integration branch; Stage 3 PRs #15–#21 complete — 100% code & security hardening done in `develop`; `main` updates only via gate-verified PR) · **Next & only remaining stage:** Stage 4 live TUF hardware/Ollama/Telegram Go-Live — follow [`docs/TUF_GO_LIVE.md`](docs/TUF_GO_LIVE.md) and see [`PROGRESS.md`](PROGRESS.md).
 
 This file is the tracker. The task details are in the phase plans under `docs/superpowers/plans/`. The brief for Antigravity is [`implementations.md`](implementations.md). Server steps are in `TODO_TUF_AND_MAC.md`; gate sign-offs are in `docs/security/gates.md`.
 
@@ -26,26 +26,39 @@ Three levels, in this order. A phase is done only when all three are "yes" and i
 
 | Phase | Basic | Wired | On TUF | Next step, and whose |
 |---|---|---|---|---|
-| 1 Foundation | yes | yes (PR #2/#3/#4 hardened) | db/egress/restore pass (`c11ef06`) | Owner: nmap from the Mac, Telegram stage (heartbeat), text-mode boot decision. Then sign gate 1. |
-| 2 Ingest | yes | partly | db pass (`c11ef06`) | Internet stage: real feeds, real models, `guard-eval`, red-team. |
-| 2b RAG and Ask | yes | partly | db pass (`c11ef06`) | Internet stage: `rag-eval` in live mode. |
-| 2c Library | yes (11 of 11) | yes (offline bugs fixed 2026-12-06) | db & `simulate-2c` pass (47/47, 56.7s–66s `<120s`) | Owner: pack URLs, bot database role, real book & video. Internet stage: Telegram, real models, packs. |
-| 3 Briefing and practice | yes | yes (Task 3 intake done; `briefing_job` wired to planner 2026-12-06) | db pass (`c11ef06`) | Owner: 50-MCQ check, changedetection image, exam hosts. Then sign gate 3. |
-| 4 Web app | yes (tables, schemas) | API + Next.js 16.5.3 BFF & 14 screens complete (PR #7, #8, #9; Tailscale/CSP nonce, inert Markdown/KaTeX, hardened `api`/`web` containers) | db pass (`68cf44f`), 0 HIGH/0 CRIT, OSV npm 0 CVEs | Live Playwright/ZAP/axe on containers, Tailscale Serve check, gate 4. |
-| 5 Planner | yes | yes (`plan_for_today` & `after_briefing` wired; `backup.sh` writes `0600` `backup.json` `b883c26`) | db & restore pass (95 tables) | Live +90 revisions / 30h catch-up soak test, nmap LAN check, gate 5. |
-| 6 Voice and English | yes | English practice, voice intake and analysis job (engines behind Protocols) | db pass (`c11ef06`) | Owner: approve faster-whisper, Kokoro, wav2vec2, LanguageTool and voice-worker images. Live evals & gate 6 after that. |
-| 7 World | yes | yes (incl. Task 8 fact-checker with approval; except live fetch) | db pass (`c11ef06`) | Owner: Wikipedia and World Bank domains, SearXNG image, a separate night worker or not. Live SearXNG & gate 7. |
-| 8 Exams | yes | yes (past papers, cutoffs, mock drop-folder + `mock_jobs`, answer-key matching) | db pass (`c11ef06`) | Owner: exam hosts for answer-key fetching. Sandbox runtime test & gate 8. |
-| 9 Live voice and group | study groups, live analysis, briefs, Know yourself | yes (except `voice-live` runtime & handwritten notes) | db pass (`c11ef06`) | Owner: Pipecat, `sympy`, `nmap -sU` on LAN. Claude: `voice-live` runtime, handwritten notes, gate 9. |
-| 10 Models and extras | yes | registry, fit, bench, owner-confirmed switch/rollback, regression gates, `make pull-approved`, live router reload, release digest, trends | db pass (`c11ef06`) | Owner: `fastmcp`, gpu-stats image, registry domains. Live MCP/pull checks & gate 10. |
-| 11 Feedback | yes | yes (incl. regression gates, `O_NOFOLLOW` vault edit snapshots + scan job, liked style examples PR #7) | db pass (`68cf44f`) | Owner: `fsrs` optimizer. Live checks & gate 11. |
-| 12 Jarvis | yes (tables, router, permissions, voice tickets, `jarvis` queue/routes, 24h memory, greeting) | backend wired (`SEC-50` `jarvis_turns` revoke `9bfe333`; `SEC-56` ticket TTL fix `6c1d868`) | db pass (`c11ef06`) | Owner: `onnxruntime-web` (Mac wake word), Pipecat (`voice-live` GPU lease/barge-in), 68-control sign-off. Claude: voice red-team & gate 12. |
+| 1 Foundation | yes | yes (PR #2–#4, #16 Falco) | db/egress/restore/nmap pass | Stage 4: deploy updated Stage 3 Falco rules, Telegram heartbeat (last), text-mode boot decision, sign gate 1. |
+| 2 Ingest | yes | yes | `simulate-2` 3/3, db/egress pass | Stage 4: live `guard-eval` & promptfoo on local Ollama models. |
+| 2b RAG and Ask | yes | yes | db pass | Stage 4: poisoned-note live check, `make rag-eval` (`mode: live`). |
+| 2c Library | yes (11 of 11) | yes (incl. 300 MB stream upload, `tr_bot`) | db & `simulate-2c` 47/47 pass | Stage 4: pack URLs, real book/video check, Telegram Ready/quarantine checks. |
+| 3 Briefing and practice | yes | yes (incl. `changedetection` watcher/setup, FSRS-6 `fsrs_params`) | db pass | Stage 4: live `changedetection` smoke test, owner 50-MCQ check, live retention run, sign gate 3. |
+| 4 Web app | yes | yes (API + Next.js 16.5.3 BFF, 14 screens, 300 MB stream upload, Playwright + Axe suite) | core `api`/`web` 0 HIGH/0 CRIT, db pass | Stage 4: live Playwright/ZAP/Axe on running containers, Tailscale Serve check, gate 4. |
+| 5 Planner | yes | yes (`plan_for_today`, `after_briefing`, `backup.sh` `0600`) | db & restore pass (95 tables) | Stage 4: live +90 revisions / 30h catch-up soak test, gate 5. |
+| 6 Voice and English | yes | yes (`FasterWhisper`, `Wav2Vec2`, `Kokoro`, `LanguageToolClient`, profile `voice`) | Code complete | Stage 4: NVIDIA module fix, `check_model_files.py`, live voice evals, 24h retention check, gate 6. |
+| 7 World | yes | yes (Wikipedia/World Bank fail-closed fetchers, `SearxngClient`, fact-checker) | Code complete | Stage 4: render SearXNG settings, live egress via Squid, owner domain approvals, gate 7. |
+| 8 Exams | yes | yes (past papers, cutoffs, `O_NOFOLLOW` CSV scan, fail-closed answer-key capture, mock jobs) | Contract 8 kept, db pass | Stage 4: official exam host approvals, sandbox screenshot/PDF parse runtime test, gate 8. |
+| 9 Live voice and group | yes | yes (study groups, `voice-live`, `ollama-guard`, handwritten notes + safe SymPy, `/voice/live` UI) | Code complete | Stage 4: live `voice-live`/`ollama-guard` smoke test, foreign-Host probes, `nmap -sU` LAN, gate 9. |
+| 10 Models and extras | yes | yes (registry, fit, `gpu-stats`, `bench_job`, `make pull-approved`, read-only `FastMCP`, digest/trends) | Code complete | Stage 4: pull approved Ollama tags, live `gpu-stats` & MCP write-refusal checks, gate 10. |
+| 11 Feedback | yes | yes (vault snapshots `O_NOFOLLOW`, `fsrs_optimize_job`, validated `fsrs_params`, approval wiring) | Code complete | Stage 4: live regression-case block & non-owner/injection feedback checks, gate 11. |
+| 12 Jarvis | yes | yes (`SEC-50`/`56`, Contract 9, `voice-live`/`ollama-guard`, offline `onnxruntime-web` wake word, orb) | Code complete | Stage 4: live voice red-team, 24h transcript purge, 68-control sign-off, gate 12. |
 
 "Old code" means the modules from the first Antigravity run. They sit under other names and keep data in memory instead of the database, so nothing can call them. `implementations.md` section 6 says what replaces each one.
 
 Migrations today: `0001` through `0017_add_tr_bot_role` (18 migration files: `0001`–`0004`, `0004b`, `0005`–`0017_add_tr_bot_role`, single linear Alembic head `0017_add_tr_bot_role`).
 
-## 3. State of the tree (2026-12-19, `develop` @ `68cf44f`)
+## 3. State of the tree (2026-12-25, Stage 3 complete — PRs #15–#21)
+
+- **Stage 3 complete in `develop` (PRs #14–#21):**
+  - **PR #14 (`61dc056`):** synced `PROGRESS.md` and `gates.md` ledger with `develop` @ `adfabeb`.
+  - **PR #15 (`1920ccd`, `security/stage3-deps-and-dec23-osv`):** approved and locked all Stage 3 Python/npm dependencies (`SEC-52`) and patched Dec-23 OSV advisories (`exclude-newer = "2026-12-23T00:00:00Z"`).
+  - **PR #16 (`security/stage3-containers-falco`, approved):** added 7 profile-gated hardened services (`voice-worker`, `languagetool`, `searxng`, `changedetection`, `gpu-stats`, `ollama-guard`, `voice-live`), `tools`/`edge_llm` networks, Dockerfiles, and Falco rules (`infra/squid/allowlist.txt` locked unchanged).
+  - **PR #17 (`abadbcf`, merged):** fail-closed Wikipedia/World Bank/answer-key/digest fetchers, internal `SearxngClient`, `O_NOFOLLOW` CSV scan, `gpu-stats` service + `/v1/models/gpu`, read-only `FastMCP` server.
+  - **PR #18 (`feat/stage3-voice-live-and-engines`, approved):** real `FasterWhisper`/`Wav2Vec2`/`Kokoro` engines (`SEC-23`), internal `LanguageToolClient`, `VoiceLiveServer` (`SEC-51`/`56`/`68`), `ollama-guard` reverse proxy.
+  - **PR #19 (`feat/stage3-smart-study-sympy-fsrs`, approved):** handwritten notes + bounded AST/spawn SymPy verifier, `fsrs==6.3.4` optimizer & `fsrs_optimize_job`, `changedetection` exam watcher/setup, `foundation_page`/`comparison_card` approval wiring.
+  - **PR #20 (`feat/stage3-web-e2e-live-wakeword`, approved):** `check_skills.py` `node_modules` exclusion, 300 MB streaming uploads (`SEC-57`), `/voice/live` UI, offline `onnxruntime-web` wake word & orb, Playwright + `@axe-core/playwright` security suite.
+  - **PR #21 (Stage 3 polish):** wired validated 21-float FSRS-6 `fsrs_params` in `src/techradar/practice/flashcards.py`, added [`docs/TUF_GO_LIVE.md`](docs/TUF_GO_LIVE.md), updated `PROGRESS.md` & `TODO.md`.
+- **Stage 4 remaining:** hardware (`linux-modules-nvidia-595-open` for `7.0.0-48-generic`), live Stage 3 profile build/Trivy/smoke checks, `make pull-approved` & live evals, live Playwright/ZAP/Axe E2E, Telegram & heartbeat (last per owner order), and signing `docs/security/gates.md` (`gate-1`→`gate-12`, all currently `NOT PASSED`). See [`docs/TUF_GO_LIVE.md`](docs/TUF_GO_LIVE.md).
+
+### Earlier Stage 1–2.5 history (`develop` @ `68cf44f`)
 
 - **PR #2 (`e8b7310`):** upgraded `filelock` 4.3.3, `lxml-html-clean` 0.4.7, `litellm` 1.112.2 (`0` OSV CVEs).
 - **PR #3 (`77f2c86`, `security/stage1-hardening`):** closed `SEC-56` voice ticket TTL extension/resurrection (`6c1d868`), enforced `SEC-26` silent callback owner checks + fail-closed outbox (`33fe53e`), scoped Falco no-network rule to IP sockets & aligned `clamdscan`/`root_start` lists (`ef8290b`), scanned all 6 repo images and fail-closed `phase1.sh`/`phase2.sh` simulations (`c38a39f`), lazy-imported `telegram` in outbox (`5ce1b42`).
@@ -264,21 +277,15 @@ One row per plan task. **Basic** is Antigravity's column, **Wired** is Claude's.
 | 11 Jarvis screen, orb on every screen | old | no |
 | 12 Voice red-team and gate 12 | claude | no |
 
-## 6. Owner's list
+## 6. Owner's list (Stage 4 Go-Live — [`docs/TUF_GO_LIVE.md`](docs/TUF_GO_LIVE.md))
 
-- [ ] Tailscale SSH asks for a browser check again from time to time. Approve the link when Claude shows it.
-- [ ] Phase 2c: check each starter-pack URL in a browser, then add it; set up the Library folder in Syncthing; on the TUF `mkdir` and `chown 1000:1000` for `data/library-inbox`, `data/library-packs`, `data/library`.
-- [ ] Phase 2c: say whether Claude may run the "restart `worker-bulk` after 3 parts" check against the real stack.
-- [ ] Gate 1 leftovers: nmap from the Mac, text-mode boot decision (`filelock` OSV resolved by PR #2 `e8b7310`).
-- [ ] Dependencies the later phases need and that are **not approved** yet (`infra/policy/approved_deps.yaml`). Nothing that needs them can be finished until you decide:
-  - Phase 3: `fsrs` (py-fsrs), `spacy`, `wordfreq`, the `en_core_web_sm` model wheel.
-  - Phase 4: the web stack the plan names (Next.js 16, Tailwind v4, shadcn/ui, AI SDK, Streamdown, Playwright, axe). Today the web folder has Next.js 14 with loose versions and no lock file.
-  - Phase 6: `faster-whisper`, Kokoro (ONNX), `transformers` and `torch` for wav2vec2.
-  - Phase 9: Pipecat, `sympy`.
-  - Phase 10: `fastmcp`. Phase 12: `onnxruntime-web`.
-  - Still open from Phase 2: `python-magic`, `yara-python`.
-- [ ] Decisions: GATE paper (CS or DA), when to merge the branch, the backup destination.
-- [ ] Internet stage, last: the two Telegram bots and their secrets, the alerter, real feeds and models, the heartbeat.
+- [x] Stage 3 SEC-52 dependency approvals & Dec-23 OSV patches locked in PR #15 (`1920ccd`).
+- [ ] Fix NVIDIA kernel module on `jarvis` (`sudo apt install linux-modules-nvidia-595-open-$(uname -r)` for `7.0.0-48-generic`) and verify `nvidia-smi`.
+- [ ] Pull latest `develop`, sync deps (`uv sync --frozen --all-extras` + `cd apps/web && npm ci --ignore-scripts`), install updated Stage 3 Falco/host rules (`install_host.sh` + `check_host.sh`).
+- [ ] Build & Trivy-scan all images (`0 CRITICAL / 0 HIGH`), smoke-test all 7 Stage 3 profile services, and run `make test-db`, `make test-egress`, `make security`, `make simulate-1/2/2c`, and live Playwright + Axe E2E.
+- [ ] Pull local Ollama models (`make pull-approved`, 100% local, zero cloud LLM fallback), verify voice model files (`scripts/check_model_files.py`), and run live `bench_job`, `make guard-eval`, `make rag-eval`, voice evals, and `make redteam-live`.
+- [ ] Owner checks: real book + lecture video drop check, 50-MCQ answer-key review, starter-pack & official exam domain approvals, `nmap -sU` LAN scan, text-mode boot decision, backup destination.
+- [ ] **Final stage (last per owner order):** wire Telegram secrets (`telegram_token` / `secrets/telegram_bot_token`, `TR_TELEGRAM_OWNER_CHAT_ID`) & `techradar-heartbeat.timer`, sign `docs/security/gates.md` (`gate-1`→`gate-12`, all currently `NOT PASSED`), and promote `develop` → `main` via PR.
 
 ## 7. Where things run
 
