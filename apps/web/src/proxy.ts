@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
+import type { NextFetchEvent, NextRequest } from "next/server";
 import {
   buildCsp,
   csrfOk,
@@ -33,7 +33,7 @@ function jsonError(status: number, error: string, nonce: string): NextResponse {
 }
 
 /**
- * Unified TechRadar Brain Security Proxy (SEC-27, SEC-28, SEC-29, SEC-51, SEC-54).
+ * Core unified TechRadar Brain Security Proxy logic (SEC-27, SEC-28, SEC-29, SEC-51, SEC-54).
  *
  * Enforced on every request:
  * 1. Host header allowlist (TR_ALLOWED_HOSTS + localhost:3000 / 127.0.0.1:3000) -> 400 on foreign Host.
@@ -42,7 +42,7 @@ function jsonError(status: number, error: string, nonce: string): NextResponse {
  * 3. Non-GET/HEAD requests to /api/* require Origin === TR_PUBLIC_ORIGIN AND x-tr-request: 1 -> 403 otherwise.
  * 4. Per-request cryptographic nonce (x-nonce) + strict Phase 4 CSP + security headers.
  */
-export function proxy(
+export function handleProxy(
   request: NextRequest,
   env: Record<string, string | undefined> = process.env
 ): NextResponse {
@@ -89,6 +89,18 @@ export function proxy(
   });
 
   return applySecurityHeaders(response, nonce);
+}
+
+/**
+ * Next.js 16 Proxy entrypoint: Next.js invokes `proxy(request, event)` passing `NextFetchEvent`
+ * as the 2nd argument. Always delegate to `handleProxy(request, process.env)` so `_event`
+ * never shadows `process.env`.
+ */
+export function proxy(
+  request: NextRequest,
+  _event?: NextFetchEvent
+): NextResponse {
+  return handleProxy(request, process.env);
 }
 
 export default proxy;

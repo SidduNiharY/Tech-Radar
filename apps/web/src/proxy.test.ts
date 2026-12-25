@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { NextRequest } from "next/server";
-import defaultProxy, { config, proxy } from "./proxy";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NextRequest, type NextFetchEvent } from "next/server";
+import defaultProxy, { config, handleProxy, proxy } from "./proxy";
 
 const PROD_ENV: Record<string, string> = {
   NODE_ENV: "production",
@@ -10,9 +10,50 @@ const PROD_ENV: Record<string, string> = {
 };
 
 describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("exports unified default proxy handler matching all paths", () => {
     expect(defaultProxy).toBe(proxy);
     expect(config.matcher).toEqual(["/:path*"]);
+  });
+
+  it("reads process.env properly when Next.js invokes 2-arg proxy(request, NextFetchEvent)", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("TR_ALLOWED_HOSTS", "brain.tailnet.ts.net");
+    vi.stubEnv("TR_OWNER_LOGIN", "owner@tailnet.ts.net");
+    vi.stubEnv("TR_PUBLIC_ORIGIN", "https://brain.tailnet.ts.net");
+
+    const fakeFetchEvent = {
+      waitUntil: () => {},
+      sourcePage: "/today",
+    } as unknown as NextFetchEvent;
+
+    const okReq = new NextRequest("https://brain.tailnet.ts.net/today", {
+      headers: {
+        host: "brain.tailnet.ts.net",
+        "tailscale-user-login": "owner@tailnet.ts.net",
+      },
+    });
+    const okRes = proxy(okReq, fakeFetchEvent);
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("x-nonce")).toBeTruthy();
+
+    const foreignHostReq = new NextRequest("https://brain.tailnet.ts.net/today", {
+      headers: {
+        host: "evil.example",
+        "tailscale-user-login": "owner@tailnet.ts.net",
+      },
+    });
+    expect(proxy(foreignHostReq, fakeFetchEvent).status).toBe(400);
+
+    const missingOwnerReq = new NextRequest("https://brain.tailnet.ts.net/today", {
+      headers: {
+        host: "brain.tailnet.ts.net",
+      },
+    });
+    expect(proxy(missingOwnerReq, fakeFetchEvent).status).toBe(403);
   });
 
   it("returns 400 on foreign Host header (SEC-51)", () => {
@@ -22,7 +63,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         "tailscale-user-login": "owner@tailnet.ts.net",
       },
     });
-    const res = proxy(req, PROD_ENV);
+    const res = handleProxy(req, PROD_ENV);
     expect(res.status).toBe(400);
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
@@ -32,7 +73,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
     const missing = new NextRequest("https://brain.tailnet.ts.net/today", {
       headers: { host: "brain.tailnet.ts.net" },
     });
-    expect(proxy(missing, PROD_ENV).status).toBe(403);
+    expect(handleProxy(missing, PROD_ENV).status).toBe(403);
 
     const wrong = new NextRequest("https://brain.tailnet.ts.net/today", {
       headers: {
@@ -40,7 +81,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         "tailscale-user-login": "stranger@tailnet.ts.net",
       },
     });
-    expect(proxy(wrong, PROD_ENV).status).toBe(403);
+    expect(handleProxy(wrong, PROD_ENV).status).toBe(403);
   });
 
   it("fails closed (403) in production when TR_OWNER_LOGIN is unset even if dev bypass flag is set", () => {
@@ -50,7 +91,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         "tailscale-user-login": "owner@tailnet.ts.net",
       },
     });
-    const res = proxy(req, {
+    const res = handleProxy(req, {
       NODE_ENV: "production",
       TR_ALLOWED_HOSTS: "brain.tailnet.ts.net",
       TR_DEV_BYPASS_IDENTITY: "1",
@@ -62,13 +103,13 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
     const req = new NextRequest("http://localhost:3000/today", {
       headers: { host: "localhost:3000" },
     });
-    const allowed = proxy(req, {
+    const allowed = handleProxy(req, {
       NODE_ENV: "development",
       TR_DEV_BYPASS_IDENTITY: "1",
     });
     expect(allowed.status).toBe(200);
 
-    const blockedWithoutFlag = proxy(req, {
+    const blockedWithoutFlag = handleProxy(req, {
       NODE_ENV: "development",
       TR_OWNER_LOGIN: "owner@tailnet.ts.net",
     });
@@ -85,7 +126,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         "x-tr-request": "1",
       },
     });
-    expect(proxy(crossSite, PROD_ENV).status).toBe(403);
+    expect(handleProxy(crossSite, PROD_ENV).status).toBe(403);
 
     const missingHeader = new NextRequest("https://brain.tailnet.ts.net/api/ask", {
       method: "POST",
@@ -95,7 +136,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         origin: "https://brain.tailnet.ts.net",
       },
     });
-    expect(proxy(missingHeader, PROD_ENV).status).toBe(403);
+    expect(handleProxy(missingHeader, PROD_ENV).status).toBe(403);
 
     const missingOrigin = new NextRequest("https://brain.tailnet.ts.net/api/ask", {
       method: "POST",
@@ -105,7 +146,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         "x-tr-request": "1",
       },
     });
-    expect(proxy(missingOrigin, PROD_ENV).status).toBe(403);
+    expect(handleProxy(missingOrigin, PROD_ENV).status).toBe(403);
   });
 
   it("allows valid authenticated /api/* POST and GET with exact CSP nonce & headers", () => {
@@ -118,7 +159,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         "x-tr-request": "1",
       },
     });
-    const postRes = proxy(postReq, PROD_ENV);
+    const postRes = handleProxy(postReq, PROD_ENV);
     expect(postRes.status).toBe(200);
 
     const nonce = postRes.headers.get("x-nonce");
@@ -149,7 +190,7 @@ describe("Unified Security Proxy (Next.js 16 proxy.ts)", () => {
         "tailscale-user-login": "owner@tailnet.ts.net",
       },
     });
-    const getRes = proxy(getReq, PROD_ENV);
+    const getRes = handleProxy(getReq, PROD_ENV);
     expect(getRes.status).toBe(200);
     expect(getRes.headers.get("x-nonce")).not.toBe(nonce);
   });

@@ -372,8 +372,9 @@ test.describe("Web Security & Accessibility Suite (Phase 4 Task 7)", () => {
     ].join("\n\n");
 
     const sseBody = [
-      `event: answer\ndata: ${JSON.stringify({ text: maliciousAnswer })}\n\n`,
-      `event: done\ndata: ${JSON.stringify({ answer_id: 1, status: "answered", citations: [] })}\n\n`,
+      `data: ${JSON.stringify({ type: "token", text: maliciousAnswer })}\n\n`,
+      `data: ${JSON.stringify({ type: "meta", meta: { answerId: 1, status: "answered" } })}\n\n`,
+      `data: [DONE]\n\n`,
     ].join("");
 
     await page.route("**/api/ask", async (route) => {
