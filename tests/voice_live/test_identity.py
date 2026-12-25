@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -68,3 +70,16 @@ def test_load_voice_live_token_permissions(tmp_path: Path) -> None:
     tok.chmod(0o644)
     with pytest.raises(SecretError):
         load_voice_live_token(tmp_path)
+
+
+def test_voice_live_briefs_import_does_not_pull_httpx_or_runtime_modules() -> None:
+    """Lean API images import `voice_live.briefs` without `httpx`, `jarvis_mode`, or `server`."""
+    code = (
+        "import sys; sys.modules['httpx'] = None; "
+        "import techradar.voice_live.briefs; "
+        "assert 'techradar.voice_live.jarvis_mode' not in sys.modules; "
+        "assert 'techradar.voice_live.server' not in sys.modules; "
+        "assert 'techradar.voice_live.pipeline' not in sys.modules"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

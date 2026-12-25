@@ -19,13 +19,14 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlsplit
-
-import httpx
 
 from techradar.voice_live.briefs import Mode, SessionBrief
 from techradar.voice_live.echo import EchoFilter
+
+if TYPE_CHECKING:
+    import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -341,6 +342,8 @@ class ApiVoiceClient:
         if client is not None:
             self._client = client
         else:
+            import httpx
+
             transport = httpx.AsyncHTTPTransport(uds=str(self.socket_path))
             self._client = httpx.AsyncClient(
                 transport=transport,
