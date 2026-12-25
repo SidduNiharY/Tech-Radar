@@ -895,6 +895,7 @@ services:
               capabilities:
                 - utility
     environment:
+      TR_GPU_STATS_HOST: "0.0.0.0"
       TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
     healthcheck:
       test:
@@ -930,6 +931,7 @@ services:
       - "127.0.0.1:11435:11435"
     environment:
       TR_OLLAMA_UPSTREAM: "http://ollama:11434"
+      TR_OLLAMA_GUARD_HOST: "0.0.0.0"
       TR_OLLAMA_GUARD_PORT: "11435"
       TR_ALLOWED_HOST: "127.0.0.1:11435"
       TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"

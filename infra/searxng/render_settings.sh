@@ -40,10 +40,12 @@ if [[ -z "${secret_val}" ]]; then
     echo "error: empty secret file: ${SECRET_PATH}" >&2
     exit 1
 fi
-if [[ "${secret_val}" == *'"'* || "${secret_val}" == *'\'* ]]; then
-    echo "error: searxng_secret must not contain double quotes or backslashes" >&2
-    exit 1
-fi
+case "${secret_val}" in
+    *\"*|*\\*)
+        echo "error: searxng_secret must not contain double quotes or backslashes" >&2
+        exit 1
+        ;;
+esac
 
 mkdir -p "${OUT_DIR}"
 chmod 0700 "${OUT_DIR}"

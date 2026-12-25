@@ -643,6 +643,7 @@ def test_edge_llm_network_has_no_masquerade_and_only_ollama_guard(compose_data):
     assert guard["ports"] == ["127.0.0.1:11435:11435"]
     assert guard["networks"] == ["llm", "edge_llm"]
     assert guard["user"] == "1000:1000" and guard["read_only"] is True
+    assert guard["environment"]["TR_OLLAMA_GUARD_HOST"] == "0.0.0.0"  # noqa: S104
     assert guard["environment"]["TR_ALLOWED_HOST"] == "127.0.0.1:11435"
 
 
@@ -700,6 +701,7 @@ def test_gpu_stats_is_isolated_read_only_with_utility_capability_only(compose_da
     assert gs["profiles"] == ["monitoring"]
     assert gs["networks"] == ["tools"]
     assert gs["user"] == "1000:1000" and gs["read_only"] is True
+    assert gs["environment"]["TR_GPU_STATS_HOST"] == "0.0.0.0"  # noqa: S104
     assert not gs.get("secrets") and not gs.get("volumes")
     devs = gs["deploy"]["resources"]["reservations"]["devices"]
     assert devs == [{"driver": "nvidia", "count": 1, "capabilities": ["utility"]}]
@@ -795,6 +797,14 @@ def test_stage3_configs_and_secret_stubs_are_valid_and_allowlisted(tmp_path):
     assert (rendered_file.stat().st_mode & 0o777) == 0o600
     rendered = yaml.safe_load(rendered_file.read_text(encoding="utf-8"))
     assert rendered["server"]["secret_key"] == "test-secret-value-123456"  # noqa: S105
+
+    for bad_secret in ('bad"quote\n', "bad\\slash\n"):
+        sec_file.write_text(bad_secret, encoding="utf-8")
+        sec_file.chmod(0o600)
+        rejected = subprocess.run(
+            ["bash", "infra/searxng/render_settings.sh"], env=env, capture_output=True, text=True
+        )
+        assert rejected.returncode != 0
 
     voice_manifest = yaml.safe_load(Path("infra/models/voice.yaml").read_text(encoding="utf-8"))
     assert {"stt", "stt_fallback", "stt_live", "phoneme", "tts"} <= set(voice_manifest)
