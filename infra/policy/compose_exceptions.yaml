@@ -15,3 +15,7 @@ writable_root:
     reason: "ollama runtime dynamically writes model downloads and temporary context cache"
   ollama-pull:
     reason: "one-off pull container dynamically writes model downloads to storage cache"
+
+host_network:
+  voice-live:
+    reason: "WebRTC UDP media ports (40000-40100 on tailscale0) require host network namespace; HTTP signalling binds strictly to 127.0.0.1:7860 behind Tailscale Serve (SEC-03, SEC-51)"

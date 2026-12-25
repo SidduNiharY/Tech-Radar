@@ -73,3 +73,59 @@ def test_web_and_jarvis_services_covered_by_peer_rule() -> None:
     cond = peer_rule["condition"]
     for svc in ("api", "api-voice", "jarvis", "web"):
         assert f'container.name startswith "techradar-{svc}"' in cond, svc
+
+
+def test_stage3_services_covered_by_falco_program_network_and_write_rules() -> None:
+    expected = yaml.safe_load(EXPECTED_PATH.read_text())
+    services = expected["services"]
+    internal = set(expected["internal_only"])
+
+    stage3_all = {
+        "voice-worker",
+        "languagetool",
+        "searxng",
+        "changedetection",
+        "gpu-stats",
+        "voice-live",
+        "ollama-guard",
+    }
+    assert stage3_all <= set(services)
+    assert {"voice-worker", "languagetool", "gpu-stats", "voice-live", "ollama-guard"} <= internal
+    assert {"python", "procrastinate", "ffmpeg", "ffprobe"} <= set(services["voice-worker"])
+    assert services["languagetool"] == ["java"]
+    assert {"python", "python3", "granian"} <= set(services["searxng"])
+    assert {"python", "python3"} <= set(services["changedetection"])
+
+    rules_text = RULES_PATH.read_text()
+    rules_data = yaml.safe_load(rules_text)
+    by_name = {
+        item["rule"]: item["condition"]
+        for item in rules_data
+        if isinstance(item, dict) and "rule" in item
+    }
+
+    # Prefix collision guard: techradar-ollama must never swallow techradar-ollama-guard.
+    for line in rules_text.splitlines():
+        if 'startswith "techradar-ollama"' in line:
+            assert (
+                'not container.name startswith "techradar-ollama-guard"' in line
+                or 'not container.name contains "ollama-guard"' in line
+            ), line
+
+    peer_cond = by_name["TR connection outside allowed peers"]
+    for svc in ("voice-worker", "languagetool", "gpu-stats", "ollama-guard", "voice-live"):
+        assert f'container.name startswith "techradar-{svc}"' in peer_cond, svc
+    assert "100.64.0.0/10" in peer_cond
+
+    squid_cond = by_name["TR outbound not via squid"]
+    for svc in ("searxng", "changedetection"):
+        assert f'container.name startswith "techradar-{svc}"' in squid_cond, svc
+
+    write_cond = by_name["TR write outside tmpfs or volumes"]
+    for svc, path in (
+        ("voice-live", "/run/techradar/"),
+        ("searxng", "/var/cache/searxng/"),
+        ("changedetection", "/datastore/"),
+    ):
+        assert f'container.name startswith "techradar-{svc}"' in write_cond
+        assert path in write_cond

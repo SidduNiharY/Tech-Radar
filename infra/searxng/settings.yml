@@ -1,0 +1,42 @@
+# Hardened SearXNG configuration template (Phase 7 Task 8; SEC-05, SEC-07).
+#
+# Render into data/searxng/settings.yml (mode 0600) before starting the
+# `world` profile:
+#   bash infra/searxng/render_settings.sh
+#
+# Outbound requests route exclusively through Squid (http://squid:3128) on
+# `egress_internal`; engine hosts stay fail-closed until added to
+# infra/squid/allowlist.txt at the Internet Stage.
+
+use_default_settings:
+  engines:
+    keep_only:
+      - duckduckgo
+      - bing
+      - wikipedia
+
+general:
+  instance_name: "TechRadar Search"
+  enable_metrics: false
+  check_for_updates: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json
+
+server:
+  limiter: false
+  image_proxy: false
+  public_instance: false
+  secret_key: "@@SECRET@@"
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 10.0
+  enable_http2: true
+  proxies:
+    all://:
+      - http://squid:3128

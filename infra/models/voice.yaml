@@ -1,0 +1,62 @@
+# Approved local voice model manifest (Phase 6 Task 2 & Phase 9 Task 3; SEC-23, D24).
+#
+# All voice engines run strictly offline (`HF_HUB_OFFLINE=1`, `trust_remote_code=False`).
+# Weight directories must pass `scripts/check_model_files.py` (no `.pt`, `.pth`,
+# `.pkl`, or `.ckpt` pickle files; CTranslate2 `model.bin` allowed only beside
+# `config.json`, wav2vec2 in safetensors, Kokoro in ONNX + NumPy `.npz` voices).
+# At the Internet Stage, verify and record content SHA-256 digests before live download.
+
+stt:
+  repo: mobiuslabsgmbh/faster-whisper-large-v3-turbo
+  revision: 0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf
+  format: ctranslate2
+  files:
+    - config.json
+    - model.bin
+    - preprocessor_config.json
+    - tokenizer.json
+    - vocabulary.json
+
+stt_fallback:
+  repo: Systran/faster-whisper-large-v3
+  revision: edaa852
+  format: ctranslate2
+  files:
+    - config.json
+    - model.bin
+    - preprocessor_config.json
+    - tokenizer.json
+    - vocabulary.json
+
+stt_live:
+  repo: Systran/faster-whisper-small.en
+  revision: d1d751a
+  format: ctranslate2
+  files:
+    - config.json
+    - model.bin
+    - tokenizer.json
+    - vocabulary.txt
+
+phoneme:
+  repo: facebook/wav2vec2-lv-60-espeak-cv-ft
+  revision: ae45363bf3413b374fecd9dc8bc1df0e24c3b7f4
+  format: safetensors
+  files:
+    - config.json
+    - preprocessor_config.json
+    - special_tokens_map.json
+    - tokenizer_config.json
+    - vocab.json
+    - model.safetensors
+
+tts:
+  repo: onnx-community/Kokoro-82M-v1.0-ONNX
+  revision: model-files-v1.0
+  format: onnx
+  files:
+    - config.json
+    - tokenizer.json
+    - tokenizer_config.json
+    - kokoro-v1.0.onnx
+    - voices-v1.0.npz

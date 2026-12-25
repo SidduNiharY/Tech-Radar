@@ -18,6 +18,11 @@ Files required in Phase 4 & Phase 12 (`web` and `jarvis` profiles):
 - `api_service_token`: Shared service token sent by `web` and `voice-live` in `X-Service-Token` to `api` and `api-voice` (generate with `openssl rand -hex 32`)
 - `voice_live_token`: Reserved token for host-side `voice-live` client authentication (Phase 12)
 
+Files required for optional Stage 3 profiles & features (never required by default `docker compose up -d postgres squid`):
+- `changedetection_api_key`: API key for the `changedetection` exam notification watcher (`exams` profile, Phase 3 Task 7; generate with `umask 077 && openssl rand -hex 32 > secrets/changedetection_api_key`)
+- `group_salt`: HMAC-SHA256 member ID salt (>= 16 chars) for privacy-mode Telegram study groups (`TR_STUDY_GROUP_IDS`, Phase 9 Task 2, SEC-26; study groups stay disabled when absent; generate with `umask 077 && openssl rand -hex 32 > secrets/group_salt`)
+- `searxng_secret`: Server `secret_key` rendered by `bash infra/searxng/render_settings.sh` into `data/searxng/settings.yml` (mode `0600`) before starting the `searxng` container (`world` profile, Phase 7 Task 8; generate with `umask 077 && openssl rand -hex 32 > secrets/searxng_secret`)
+
 ## Provisioning `tr_bot` on an Existing Database
 
 `postgres` intentionally does not mount `tr_bot_password` so `docker compose up -d postgres squid` works before `secrets/tr_bot_password` is created. On a fresh database, `01-roles.sh` creates `tr_bot` with `NOLOGIN`. Before starting `bot`, create `secrets/tr_bot_password` (mode `0600`), enable the login role in PostgreSQL via stdin, and run `migrate` (migration `0017_add_tr_bot_role` grants only the exact minimal privileges):

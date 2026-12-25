@@ -51,7 +51,14 @@
       (container.name startswith "techradar-api-voice" and not proc.name in (tr_api-voice_programs)) or
       (container.name startswith "techradar-jarvis" and not proc.name in (tr_jarvis_programs)) or
       (container.name startswith "techradar-web" and not proc.name in (tr_web_programs)) or
-      (container.name startswith "techradar-ollama" and not proc.name in (tr_ollama_programs))
+      (container.name startswith "techradar-ollama" and not container.name startswith "techradar-ollama-guard" and not proc.name in (tr_ollama_programs)) or
+      (container.name startswith "techradar-ollama-guard" and not proc.name in (tr_ollama-guard_programs)) or
+      (container.name startswith "techradar-voice-worker" and not proc.name in (tr_voice-worker_programs)) or
+      (container.name startswith "techradar-voice-live" and not proc.name in (tr_voice-live_programs)) or
+      (container.name startswith "techradar-languagetool" and not proc.name in (tr_languagetool_programs)) or
+      (container.name startswith "techradar-searxng" and not proc.name in (tr_searxng_programs)) or
+      (container.name startswith "techradar-changedetection" and not proc.name in (tr_changedetection_programs)) or
+      (container.name startswith "techradar-gpu-stats" and not proc.name in (tr_gpu-stats_programs))
     )
   output: "Unexpected program started in container (container=%container.name proc=%proc.name cmdline=%proc.cmdline) exe=%proc.exepath pexe=%proc.pexepath"
   priority: WARNING
@@ -69,21 +76,35 @@
   tags: [security, network, container]
 
 - rule: TR connection outside allowed peers
-  desc: Internal-only container connected to an address outside Docker networks
+  desc: Internal-only container connected to an address outside allowed Docker or Tailscale networks
   condition: >
-    evt.type = connect and (
-      container.name startswith "techradar-worker" or
-      container.name startswith "techradar-migrate" or
-      container.name startswith "techradar-jarvis" or
-      (container.name startswith "techradar-api" and not container.name startswith "techradar-api-voice") or
-      container.name startswith "techradar-api-voice" or
-      container.name startswith "techradar-web" or
-      container.name startswith "techradar-postgres" or
-      container.name startswith "techradar-ollama" or
-      container.name startswith "techradar-voice-worker"
-    ) and fd.type in (ipv4, ipv6) and not (
-      fd.rnet in (127.0.0.0/8, 172.16.0.0/12, 10.0.0.0/8, 192.168.0.0/16) or
-      fd.rip = "::1"
+    evt.type = connect and fd.type in (ipv4, ipv6) and (
+      (
+        (
+          (container.name startswith "techradar-worker" and not container.name startswith "techradar-worker-bulk") or
+          container.name startswith "techradar-worker-bulk" or
+          container.name startswith "techradar-migrate" or
+          container.name startswith "techradar-jarvis" or
+          (container.name startswith "techradar-api" and not container.name startswith "techradar-api-voice") or
+          container.name startswith "techradar-api-voice" or
+          container.name startswith "techradar-web" or
+          container.name startswith "techradar-postgres" or
+          (container.name startswith "techradar-ollama" and not container.name startswith "techradar-ollama-guard") or
+          container.name startswith "techradar-ollama-guard" or
+          container.name startswith "techradar-voice-worker" or
+          container.name startswith "techradar-languagetool" or
+          container.name startswith "techradar-gpu-stats"
+        ) and not (
+          fd.rnet in (127.0.0.0/8, 172.16.0.0/12, 10.0.0.0/8, 192.168.0.0/16) or
+          fd.rip = "::1"
+        )
+      ) or (
+        container.name startswith "techradar-voice-live" and not (
+          fd.rnet in (127.0.0.0/8, 100.64.0.0/10) or
+          fd.rip = "::1" or
+          fd.rip startswith "fd7a:115c:a1e0:"
+        )
+      )
     )
   output: "Internal-only container connecting outside allowed peers (container=%container.name fd.name=%fd.name)"
   priority: CRITICAL
@@ -126,7 +147,14 @@
       (container.name startswith "techradar-api-voice" and not proc.name in (tr_api-voice_programs)) or
       (container.name startswith "techradar-jarvis" and not proc.name in (tr_jarvis_programs)) or
       (container.name startswith "techradar-web" and not proc.name in (tr_web_programs)) or
-      (container.name startswith "techradar-ollama" and not proc.name in (tr_ollama_programs))
+      (container.name startswith "techradar-ollama" and not container.name startswith "techradar-ollama-guard" and not proc.name in (tr_ollama_programs)) or
+      (container.name startswith "techradar-ollama-guard" and not proc.name in (tr_ollama-guard_programs)) or
+      (container.name startswith "techradar-voice-worker" and not proc.name in (tr_voice-worker_programs)) or
+      (container.name startswith "techradar-voice-live" and not proc.name in (tr_voice-live_programs)) or
+      (container.name startswith "techradar-languagetool" and not proc.name in (tr_languagetool_programs)) or
+      (container.name startswith "techradar-searxng" and not proc.name in (tr_searxng_programs)) or
+      (container.name startswith "techradar-changedetection" and not proc.name in (tr_changedetection_programs)) or
+      (container.name startswith "techradar-gpu-stats" and not proc.name in (tr_gpu-stats_programs))
     )
   output: "Secret opened by unexpected program (container=%container.name file=%fd.name proc=%proc.name cmdline=%proc.cmdline) exe=%proc.exepath pexe=%proc.pexepath"
   priority: CRITICAL
@@ -148,13 +176,16 @@
         (fd.name startswith "/var/lib/postgresql/" or fd.name startswith "/var/run/postgresql/")) or
       (container.name startswith "techradar-squid" and
         (fd.name startswith "/var/spool/squid/" or fd.name startswith "/var/log/squid/" or fd.name startswith "/var/run/")) or
-      (container.name startswith "techradar-ollama" and
+      (container.name startswith "techradar-ollama" and not container.name startswith "techradar-ollama-guard" and
         (fd.name startswith "/root/.ollama/")) or
       (container.name startswith "techradar-clamav" and not container.name startswith "techradar-clamav-update" and fd.name startswith "/run/clamav/") or
       (container.name startswith "techradar-clamav-update" and
         (fd.name startswith "/var/lib/clamav/" or fd.name startswith "/var/log/clamav/")) or
       (container.name startswith "techradar-web" and fd.name startswith "/app/.next/cache/") or
-      (container.name startswith "techradar-api-voice" and fd.name startswith "/run/techradar/")
+      (container.name startswith "techradar-api-voice" and fd.name startswith "/run/techradar/") or
+      (container.name startswith "techradar-voice-live" and fd.name startswith "/run/techradar/") or
+      (container.name startswith "techradar-searxng" and fd.name startswith "/var/cache/searxng/") or
+      (container.name startswith "techradar-changedetection" and fd.name startswith "/datastore/")
     )
   output: "Write outside allowed tmpfs or volume paths (container=%container.name file=%fd.name proc=%proc.name) exe=%proc.exepath pexe=%proc.pexepath"
   priority: WARNING
@@ -168,7 +199,7 @@
     not (
       container.name startswith "techradar-postgres" or
       container.name startswith "techradar-squid" or
-      container.name startswith "techradar-ollama"
+      (container.name startswith "techradar-ollama" and not container.name contains "ollama-guard")
     )
   output: "Root process spawned in non-root container (container=%container.name proc=%proc.name cmdline=%proc.cmdline)"
   priority: CRITICAL
@@ -202,9 +233,14 @@
 
 - rule: Fileless execution via memfd_create
   # Runs inside the new GPU container while NVIDIA's hook sets it up; only
-  # for our GPU service, so any other GPU container start still alerts.
+  # for our GPU services, so any other GPU container start still alerts.
   condition: >
-    and not (container.name startswith "techradar-ollama"
+    and not ((
+               (container.name startswith "techradar-ollama" and not container.name contains "ollama-guard") or
+               container.name startswith "techradar-voice-worker" or
+               container.name startswith "techradar-gpu-stats" or
+               container.name startswith "techradar-voice-live"
+             )
              and proc.pexepath = /usr/bin/nvidia-cdi-hook
              and proc.exepath = "memfd:runc_cloned:ldconfig")
   override:

@@ -1,0 +1,16 @@
+# Official exam notification watches (Phase 3 Task 7; SEC-05, SEC-25).
+#
+# Every URL here must pass techradar.security.urls.check_url against
+# infra/squid/allowlist.txt (HTTPS only, exact allowlisted host, no port or
+# userinfo). Outbox alerts use only the configured title and url below, never
+# unvetted page content.
+#
+# Add the active year's official GATE portal URL only after adding its exact
+# host to infra/squid/allowlist.txt during the Internet Stage.
+
+- title: "SSC official notices"
+  url: "https://ssc.gov.in/"
+- title: "IBPS official notifications"
+  url: "https://ibps.in/"
+- title: "SBI career notices"
+  url: "https://sbi.co.in/web/careers"

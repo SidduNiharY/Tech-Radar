@@ -11,7 +11,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = ROOT / "infra" / "docker" / "Dockerfile"
 WEB_DOCKERFILE = ROOT / "apps" / "web" / "Dockerfile"
-SERVICES = ["migrate", "bot", "fetcher", "parser", "worker", "api"]
+SERVICES = [
+    "migrate",
+    "bot",
+    "fetcher",
+    "parser",
+    "worker",
+    "api",
+    "voice-worker",
+    "voice-live",
+    "gpu-stats",
+    "ollama-guard",
+]
 
 
 def stages(dockerfile: Path = DOCKERFILE) -> dict[str, str]:
@@ -159,6 +170,36 @@ def test_python_never_writes_bytecode_in_read_only_containers():
     # Python tried to write stdlib .pyc files into the read-only image; the
     # writes fail but Falco flags every attempt (seen on the TUF 2026-11-13).
     assert "PYTHONDONTWRITEBYTECODE=1" in stages()["runtime"]
+
+
+def test_stage3_python_stages_use_minimal_extras_and_non_root():
+    all_stages = stages()
+    for name in ("voice-worker", "voice-live", "gpu-stats", "ollama-guard"):
+        assert name in all_stages, name
+        assert all_stages[name].startswith(f"runtime AS {name}\n")
+
+    assert (
+        "uv sync --frozen --no-dev --extra worker --extra rag --extra voice"
+        in (all_stages["voice-worker-build"])
+    )
+    assert "ffmpeg=7:7.1.6-0+deb13u1" in all_stages["voice-worker"]
+    assert "USER 1000:1000" in all_stages["voice-worker"]
+    assert "HF_HUB_OFFLINE=1" in all_stages["voice-worker"]
+
+    assert "uv sync --frozen --no-dev --extra voice-live" in all_stages["voice-live-build"]
+    assert "USER 1000:1000" in all_stages["voice-live"]
+    assert "HF_HUB_OFFLINE=1" in all_stages["voice-live"]
+
+    gpu_build = all_stages["gpu-stats-build"]
+    assert "uv sync --frozen --no-dev --extra gpu-stats" in gpu_build
+    for heavy in ("--extra rag", "--extra parser", "--extra worker", "--extra voice"):
+        assert heavy not in gpu_build
+    assert "USER 1000:1000" in all_stages["gpu-stats"]
+    assert '"techradar.models.gpu_stats"' in all_stages["gpu-stats"]
+
+    guard_stage = all_stages["ollama-guard"]
+    assert "COPY --from=migrate-build /app /app" in guard_stage
+    assert "USER 1000:1000" in guard_stage
 
 
 def test_web_dockerfile_is_hardened_standalone_non_root():

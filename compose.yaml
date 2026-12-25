@@ -228,6 +228,7 @@ services:
     networks:
       - db
       - llm
+      - tools
     volumes:
       - ./data/clean:/data/clean
       - ./data/raw:/data/raw
@@ -252,6 +253,7 @@ services:
       - ./infra/sources:/infra/sources:ro
       - ./infra/squid/allowlist.txt:/etc/squid/allowlist.txt:ro
       - ./infra/models/roles.yaml:/infra/models/roles.yaml:ro
+      - ./infra/changedetection/watches.yaml:/infra/changedetection/watches.yaml:ro
       - ./vault-seed:/vault-seed:ro
     secrets:
       - tr_app_password
@@ -492,6 +494,7 @@ services:
     networks:
       - db
       - llm
+      - tools
       - web_internal
     volumes:
       - ./data/vault:/data/vault:ro
@@ -679,15 +682,350 @@ services:
       ollama:
         condition: service_healthy
 
+  # Phase 6: GPU voice analysis worker (no internet; internal db, llm, tools networks only).
+  voice-worker:
+    <<: *hardened-baseline
+    profiles:
+      - voice
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: voice-worker
+    command:
+      [
+        "procrastinate",
+        "--app=techradar.worker.app.app",
+        "worker",
+        "--queues=voice",
+        "--concurrency=1",
+      ]
+    init: true
+    mem_limit: 4g
+    cpus: "2.0"
+    user: "1000:1000"
+    networks:
+      - db
+      - llm
+      - tools
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities:
+                - gpu
+    volumes:
+      - ./data/voice:/data/voice
+      - ./data/voice-live:/data/voice-live
+      - ./data/library/media:/data/library/media
+      - ./data/library/text:/data/library/text
+      - ./infra/models/roles.yaml:/infra/models/roles.yaml:ro
+      - ./infra/models/voice.yaml:/infra/models/voice.yaml:ro
+    secrets:
+      - tr_app_password
+    environment:
+      TR_SECRETS_DIR: /run/secrets
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
+      TR_LANGUAGETOOL_URL: "http://languagetool:8010"
+      TZ: Asia/Kolkata
+      HF_HUB_OFFLINE: "1"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      languagetool:
+        condition: service_healthy
+
+  # Phase 6: offline LanguageTool server on internal tools network only (zero ports, no internet).
+  languagetool:
+    <<: *hardened-baseline
+    profiles:
+      - voice
+    image: erikvl87/languagetool:6.8-dockerupdate-1@sha256:4010609d184061db012accb65526349cddc7c15166c150b8b6bf69e465ffd731
+    mem_limit: 1536m
+    cpus: "1.0"
+    user: "1000:1000"
+    tmpfs:
+      - /tmp
+    networks:
+      - tools
+    # Bypass upstream start.sh (bash) and curl healthcheck so zero shells or network tools spawn.
+    entrypoint:
+      [
+        "java",
+        "-Xms256m",
+        "-Xmx1024m",
+        "-cp",
+        "languagetool-server.jar",
+        "org.languagetool.server.HTTPServer",
+        "--config",
+        "config.properties",
+        "--port",
+        "8010",
+        "--public",
+      ]
+    environment:
+      HOME: /tmp
+    healthcheck:
+      test: ["CMD", "java", "-version"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Phase 7: SearXNG snippet search routed exclusively through Squid (no direct internet).
+  searxng:
+    <<: *hardened-baseline
+    profiles:
+      - world
+    image: searxng/searxng:2026.12.23-83df62b08@sha256:12a3ae4fb007c08a874606c05d9ba6d1a54e071c7dd1774c7929b3a4e53c8464
+    mem_limit: 512m
+    cpus: "1.0"
+    user: "1000:1000"
+    # Bypass upstream entrypoint.sh (sh) and wget healthcheck so zero shells or network tools spawn.
+    entrypoint: ["/usr/local/searxng/.venv/bin/granian", "searx.webapp:app"]
+    tmpfs:
+      - /tmp
+      - /var/cache/searxng:uid=1000,gid=1000,mode=0750
+    networks:
+      egress_internal:
+        ipv4_address: 10.250.10.13
+      tools: {}
+    volumes:
+      - ./data/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      HOME: /tmp
+      SEARXNG_SETTINGS_PATH: /etc/searxng/settings.yml
+      GRANIAN_HOST: "0.0.0.0"
+      GRANIAN_PORT: "8080"
+      GRANIAN_INTERFACE: wsgi
+      HTTP_PROXY: "http://squid:3128"
+      HTTPS_PROXY: "http://squid:3128"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/usr/local/searxng/.venv/bin/python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      squid:
+        condition: service_healthy
+
+  # Phase 3 Task 7: official exam notification watcher routed exclusively through Squid.
+  # changedetection_api_key is mounted only here (profile `exams`) so default services never require it.
+  changedetection:
+    <<: *hardened-baseline
+    profiles:
+      - exams
+    image: ghcr.io/dgtlmoon/changedetection.io:0.71.5@sha256:ec6510a6f983c9e472f88ab063c2b74b50d498b39ca57d0a1dd9c6051222b9be
+    mem_limit: 512m
+    cpus: "1.0"
+    user: "1000:1000"
+    # Bypass upstream /docker-entrypoint.sh (sh) and run Python directly as non-root.
+    entrypoint: ["python", "./changedetection.py", "-d", "/datastore"]
+    tmpfs:
+      - /tmp
+    networks:
+      egress_internal:
+        ipv4_address: 10.250.10.14
+      tools: {}
+    volumes:
+      - ./data/changedetection:/datastore
+      - ./infra/changedetection/watches.yaml:/infra/changedetection/watches.yaml:ro
+    secrets:
+      - changedetection_api_key
+    environment:
+      HOME: /tmp
+      PORT: "5000"
+      HTTP_PROXY: "http://squid:3128"
+      HTTPS_PROXY: "http://squid:3128"
+      HIDE_REFERER: "true"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      squid:
+        condition: service_healthy
+
+  # Phase 10 Task 3: tiny read-only NVML telemetry server on internal tools network only.
+  gpu-stats:
+    <<: *hardened-baseline
+    profiles:
+      - monitoring
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: gpu-stats
+    mem_limit: 256m
+    cpus: "0.5"
+    pids_limit: 50
+    user: "1000:1000"
+    networks:
+      - tools
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities:
+                - utility
+    environment:
+      TR_GPU_STATS_HOST: "0.0.0.0"
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9400/stats', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # Phase 9 Task 3 (SEC-51): reverse proxy publishing loopback 127.0.0.1:11435 and enforcing
+  # Host: 127.0.0.1:11435 so ollama never publishes a host port directly.
+  ollama-guard:
+    <<: *hardened-baseline
+    profiles:
+      - jarvis
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: ollama-guard
+    mem_limit: 128m
+    cpus: "0.5"
+    pids_limit: 50
+    user: "1000:1000"
+    networks:
+      - llm
+      - edge_llm
+    ports:
+      - "127.0.0.1:11435:11435"
+    environment:
+      TR_OLLAMA_UPSTREAM: "http://ollama:11434"
+      TR_OLLAMA_GUARD_HOST: "0.0.0.0"
+      TR_OLLAMA_GUARD_PORT: "11435"
+      TR_ALLOWED_HOST: "127.0.0.1:11435"
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:11435/healthz', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  # Phase 9 & 12 (SEC-03, SEC-07, SEC-51): Pipecat WebRTC live voice coach (the one documented
+  # host_network exception; HTTP signalling binds strictly to 127.0.0.1:7860, UDP on tailscale0).
+  voice-live:
+    <<: *hardened-baseline
+    profiles:
+      - jarvis
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: voice-live
+    network_mode: host
+    mem_limit: 4g
+    cpus: "2.0"
+    user: "1000:1000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities:
+                - gpu
+    volumes:
+      - ./data/voice-live:/data/voice-live
+      - api-sock:/run/techradar
+      - ./infra/models/roles.yaml:/infra/models/roles.yaml:ro
+      - ./infra/models/voice.yaml:/infra/models/voice.yaml:ro
+    secrets:
+      - voice_live_token
+    environment:
+      TR_ENV: "${TR_ENV:-prod}"
+      TR_SECRETS_DIR: /run/secrets
+      TR_VOICE_LIVE_HOST: "127.0.0.1"
+      TR_VOICE_LIVE_PORT: "7860"
+      TR_OLLAMA_BASE_URL: "http://127.0.0.1:11435"
+      TR_API_VOICE_SOCK: /run/techradar/api.sock
+      TR_OWNER_LOGIN: "${TR_OWNER_LOGIN:-}"
+      TR_PUBLIC_ORIGIN: "${TR_PUBLIC_ORIGIN:-}"
+      TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
+      HF_HUB_OFFLINE: "1"
+      TZ: Asia/Kolkata
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/healthz', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      api-voice:
+        condition: service_healthy
+      ollama-guard:
+        condition: service_healthy
+
 networks:
   db:
     internal: true
   llm:
     internal: true
+  tools:
+    internal: true
   web_internal:
     internal: true
   edge:
     # Loopback-only host port publishing (127.0.0.1:3000) with outbound NAT disabled.
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  edge_llm:
+    # Loopback-only host port publishing (127.0.0.1:11435) for ollama-guard with outbound NAT disabled.
     driver: bridge
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false"
@@ -736,3 +1074,7 @@ secrets:
     file: ./secrets/telegram_bot_token
   api_service_token:
     file: ./secrets/api_service_token
+  voice_live_token:
+    file: ./secrets/voice_live_token
+  changedetection_api_key:
+    file: ./secrets/changedetection_api_key
