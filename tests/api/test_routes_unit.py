@@ -255,3 +255,61 @@ def test_parse_meminfo() -> None:
     text = "MemTotal:       16000 kB\nMemFree: 1 kB\nMemAvailable:    8000 kB\n"
     assert parse_meminfo(text) == (16000 * 1024, 8000 * 1024)
     assert parse_meminfo("garbage") == (0, 0)
+
+
+# --- practice cards (FSRS-6 params parity) ----------------------------------------------
+
+
+def test_rate_card_applies_custom_fsrs_params_and_falls_back_on_missing(settings) -> None:
+    """Web card ratings apply validated FSRS-6 params from user_settings when present."""
+    from techradar.db.models import Flashcard
+    from techradar.db.models import UserSettings as UserSettingsRow
+    from techradar.practice.flashcards import DEFAULT_WEIGHTS, FSRS_PARAMS_KEY
+
+    class _CardResult:
+        def __init__(self, card: Flashcard | None) -> None:
+            self._card = card
+
+        def scalar_one_or_none(self) -> Flashcard | None:
+            return self._card
+
+    class _CardSession(FakeSession):
+        def __init__(self, card: Flashcard, rows: dict[tuple[type, object], object]) -> None:
+            super().__init__(rows)  # type: ignore[arg-type]
+            self._card = card
+
+        async def execute(self, _stmt: object) -> _CardResult:
+            return _CardResult(self._card)
+
+    now = datetime(2026, 11, 22, 9, 0, tzinfo=UTC)
+    custom = [*DEFAULT_WEIGHTS, 0.1, 0.2]  # valid 21-float FSRS-6 parameter vector
+    custom[2] = 12.0  # larger initial stability for "Good" (rating=3)
+
+    card_default = Flashcard(
+        front="Q", back="A", due=now, fsrs_card={}, retired=False, first_shown_at=None
+    )
+    card_default.id = 1
+    app_default = create_app(settings)
+    use_fakes(app_default, _CardSession(card_default, {}), FakeDefer(), now=now)
+    r_default = TestClient(app_default).post(
+        "/v1/practice/cards/1/rate", headers=AUTH, json={"rating": 3}
+    )
+    assert r_default.status_code == 200
+
+    card_custom = Flashcard(
+        front="Q", back="A", due=now, fsrs_card={}, retired=False, first_shown_at=None
+    )
+    card_custom.id = 2
+    app_custom = create_app(settings)
+    settings_row = UserSettingsRow(key=FSRS_PARAMS_KEY, value=custom)
+    use_fakes(
+        app_custom,
+        _CardSession(card_custom, {(UserSettingsRow, FSRS_PARAMS_KEY): settings_row}),
+        FakeDefer(),
+        now=now,
+    )
+    r_custom = TestClient(app_custom).post(
+        "/v1/practice/cards/2/rate", headers=AUTH, json={"rating": 3}
+    )
+    assert r_custom.status_code == 200
+    assert card_custom.due > card_default.due

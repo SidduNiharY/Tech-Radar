@@ -7,8 +7,9 @@ SEMGREP := $(UV) tool run --from semgrep==1.184.0 semgrep
 SHELL_SCRIPTS := $(shell git ls-files '*.sh')
 # Images built from this repo that Trivy scans.
 IMAGES := techradar-bot techradar-migrate techradar-postgres techradar-fetcher techradar-parser techradar-worker techradar-worker-bulk techradar-api techradar-web
+STAGE3_IMAGES := techradar-api-voice techradar-jarvis techradar-voice-worker techradar-gpu-stats techradar-ollama-guard techradar-voice-live
 
-.PHONY: all lint format test test-db test-egress security security-images simulate-1 simulate-2 simulate-2c fixtures-2c guard-eval redteam-live gate-1-mac gate-2-mac gate-2b-mac gate-2c-mac gate-3-mac gate-4-mac gate-5-mac gate-6-mac gate-7-mac gate-8-mac gate-9-mac gate-10-mac gate-11-mac gate-12-mac gate-1 gate-2 rag-eval gate-2b gate-2c gate-3 gate-4 gate-5 gate-6 gate-7 gate-8 gate-9 gate-10 gate-11 gate-12 pull-approved
+.PHONY: all lint format test test-db test-egress security security-images security-images-all simulate-1 simulate-2 simulate-2c fixtures-2c guard-eval redteam-live gate-1-mac gate-2-mac gate-2b-mac gate-2c-mac gate-3-mac gate-4-mac gate-5-mac gate-6-mac gate-7-mac gate-8-mac gate-9-mac gate-10-mac gate-11-mac gate-12-mac gate-1 gate-2 rag-eval gate-2b gate-2c gate-3 gate-4 gate-5 gate-6 gate-7 gate-8 gate-9 gate-10 gate-11 gate-12 pull-approved
 
 all: lint test security
 
@@ -33,6 +34,7 @@ test-egress:
 # Scanners come from scripts/install_security_tools.sh (pinned, checksummed).
 security:
 	$(UV_RUN) python scripts/check_deps.py
+	$(UV_RUN) python scripts/check_deps.py --package-json apps/web/package.json
 	$(UV_RUN) python scripts/check_mcp.py
 	$(UV_RUN) python scripts/check_skills.py
 	$(UV_RUN) pytest tests/security/test_compose_policy.py tests/security/test_falco_rules.py -v
@@ -40,6 +42,7 @@ security:
 	$(SEMGREP) scan --error --config security/semgrep/rules.yaml src
 	gitleaks git --redact --no-banner .
 	osv-scanner scan source -L uv.lock
+	osv-scanner scan source -L apps/web/package-lock.json
 	trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml .
 	hadolint infra/docker/Dockerfile infra/postgres/Dockerfile apps/web/Dockerfile
 	shellcheck $(SHELL_SCRIPTS)
@@ -47,6 +50,9 @@ security:
 
 security-images:
 	set -euo pipefail; mkdir -p "$(CURDIR)/.trivy-tmp"; trap 'rm -rf "$(CURDIR)/.trivy-tmp"' EXIT; for img in $(IMAGES); do TMPDIR="$(CURDIR)/.trivy-tmp" trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$$img"; done
+
+security-images-all:
+	set -euo pipefail; mkdir -p "$(CURDIR)/.trivy-tmp"; trap 'rm -rf "$(CURDIR)/.trivy-tmp"' EXIT; for img in $(IMAGES) $(STAGE3_IMAGES); do TMPDIR="$(CURDIR)/.trivy-tmp" trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$$img"; done
 
 simulate-1:
 	bash security/simulate/phase1.sh
@@ -174,7 +180,7 @@ gate-9: gate-8
 	$(UV_RUN) pytest tests/group tests/voice_live -v
 	TR_DB_TESTS_MAY_WIPE=1 $(UV_RUN) pytest -m db tests/group tests/voice_live tests/voice/test_live_jobs.py -v
 	@echo "WAITING: owner: nmap -sU on the LAN finds no open UDP port (voice-live UDP only on tailscale0)"
-	@echo "WAITING: live containers: foreign-Host probes against voice-live and Ollama return 403"
+	@echo "WAITING: live containers: foreign-Host probes against voice-live and Ollama return 400"
 	@echo "WAITING: live browser: microphone permission requested only on the voice screen"
 	@echo "WAITING: owner: approve Pipecat and sympy deps for voice-live runtime and safe maths checks"
 	@echo "GATE 9: automated checks passed; the WAITING items above are not. Sign docs/security/gates.md only when every WAITING item above has passed."

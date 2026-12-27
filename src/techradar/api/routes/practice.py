@@ -13,7 +13,7 @@ from sqlalchemy import select
 from techradar.api.deps import AppSession, DbId, Now, RoSession
 from techradar.api.schemas import CardBackResponse, CardOut, RateCardRequest, RateCardResponse
 from techradar.db.models import Flashcard
-from techradar.practice.flashcards import due_cards, review_card
+from techradar.practice.flashcards import due_cards, load_fsrs_params, review_card
 
 router = APIRouter(prefix="/practice/cards", tags=["practice"])
 
@@ -46,7 +46,10 @@ async def rate_card(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     if card.due > now:
         raise HTTPException(status.HTTP_409_CONFLICT, "This card is not due yet")
-    state, next_due = review_card(dict(card.fsrs_card or {}), body.rating, now)  # type: ignore[arg-type]
+    fsrs_params = await load_fsrs_params(session)
+    state, next_due = review_card(
+        dict(card.fsrs_card or {}), body.rating, now, fsrs_params=fsrs_params
+    )  # type: ignore[arg-type]
     card.fsrs_card = state
     card.due = next_due
     if card.first_shown_at is None:
