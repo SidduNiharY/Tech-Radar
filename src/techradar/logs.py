@@ -11,7 +11,9 @@ from typing import Any, TextIO
 
 REDACTED: str = "[REDACTED]"
 
-_TELEGRAM_TOKEN_PATTERN = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b")
+_TELEGRAM_TOKEN_PATTERN = re.compile(
+    r"(?<=bot)\d{6,12}:[A-Za-z0-9_-]{30,}|\b\d{6,12}:[A-Za-z0-9_-]{30,}\b"
+)
 _DB_URL_PATTERN = re.compile(r"(://[^:/@\s]+):[^@\s]+@")
 
 __all__ = ["REDACTED", "JsonFormatter", "RedactingFilter", "configure_logging"]
@@ -69,8 +71,15 @@ class RedactingFilter(logging.Filter):
 class JsonFormatter(logging.Formatter):
     """Formats log records as single-line JSON objects with standard fields."""
 
+    def __init__(self, redactor: RedactingFilter | None = None) -> None:
+        super().__init__()
+        self._redactor = redactor
+
     def format(self, record: logging.LogRecord) -> str:
-        record.message = record.getMessage()
+        message = record.getMessage()
+        if self._redactor is not None:
+            message = self._redactor.redact(message)
+        record.message = message
         ts = datetime.fromtimestamp(record.created, tz=UTC).isoformat().replace("+00:00", "Z")
         payload: dict[str, Any] = {
             "ts": ts,
@@ -87,9 +96,11 @@ class JsonFormatter(logging.Formatter):
         if has_exc:
             if not record.exc_text:
                 record.exc_text = self.formatException(record.exc_info)
-            payload["exc"] = record.exc_text
+            exc_text = record.exc_text
+            payload["exc"] = self._redactor.redact(exc_text) if self._redactor else exc_text
         elif record.exc_text:
-            payload["exc"] = record.exc_text
+            exc_text = record.exc_text
+            payload["exc"] = self._redactor.redact(exc_text) if self._redactor else exc_text
 
         return json.dumps(payload)
 
@@ -115,7 +126,7 @@ def configure_logging(
     target_stream = stream if stream is not None else sys.stderr
     handler = logging.StreamHandler(target_stream)
     handler.setLevel(numeric_level)
-    handler.setFormatter(JsonFormatter())
+    handler.setFormatter(JsonFormatter(redactor=redacting_filter))
     handler.addFilter(redacting_filter)
 
     root.addHandler(handler)
