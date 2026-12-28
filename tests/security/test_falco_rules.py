@@ -116,6 +116,10 @@ def test_stage3_services_covered_by_falco_program_network_and_write_rules() -> N
     for svc in ("voice-worker", "languagetool", "gpu-stats", "ollama-guard", "voice-live"):
         assert f'container.name startswith "techradar-{svc}"' in peer_cond, svc
     assert "100.64.0.0/10" in peer_cond
+    assert "fd7a:115c:a1e0::/48" in peer_cond
+    # Falco 0.45+ rejects string operators like `startswith` on IP/network fields.
+    assert "fd.rip startswith" not in rules_text
+    assert "fd.sip startswith" not in rules_text
 
     squid_cond = by_name["TR outbound not via squid"]
     for svc in ("searxng", "changedetection"):
