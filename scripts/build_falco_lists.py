@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+_SAFE_UNQUOTED = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _format_item(name: str) -> str:
+    return name if _SAFE_UNQUOTED.match(name) else json.dumps(name)
 
 
 def build_lists(expected: dict[str, Any]) -> str:
@@ -17,7 +25,7 @@ def build_lists(expected: dict[str, Any]) -> str:
     services = expected.get("services", {})
     for svc in sorted(services.keys()):
         progs = services[svc]
-        progs_str = ", ".join(progs)
+        progs_str = ", ".join(_format_item(p) for p in progs)
         blocks.append(f"- list: tr_{svc}_programs\n  items: [{progs_str}]")
 
     excluded = expected.get("excluded_profiles", [])

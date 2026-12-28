@@ -231,7 +231,8 @@ def test_falco_knows_the_new_programs():
     assert {"python", "uvicorn"} <= set(data["services"]["api"])
     assert {"python", "uvicorn"} <= set(data["services"]["api-voice"])
     assert {"python", "procrastinate"} <= set(data["services"]["jarvis"])
-    assert data["services"]["web"] == ["node"]
+    # Next.js 16 renames its node process comm (15-char Linux TASK_COMM_LEN) to "next-server (v".
+    assert data["services"]["web"] == ["node", "next-server (v"]
     assert {"api", "api-voice", "jarvis", "web"} <= set(data["internal_only"])
 
 

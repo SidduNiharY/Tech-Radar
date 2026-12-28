@@ -18,7 +18,7 @@ services:
   squid: [squid, log_file_daemon]
   voice-live: [python]
   voice-worker: [python, procrastinate, ffmpeg, ffprobe]
-  web: [node]
+  web: [node, "next-server (v"]
   worker: [python, procrastinate]
   worker-bulk: [python, procrastinate]
 internal_only:

@@ -9,9 +9,13 @@ import inspect
 
 import psycopg_pool
 
-from techradar.worker.app import connector
+from techradar.worker.app import app, connector
 
 POOL_PARAMS = set(inspect.signature(psycopg_pool.AsyncConnectionPool.__init__).parameters)
+
+
+def test_worker_app_registers_task_import_path():
+    assert "techradar.worker.tasks" in app.import_paths
 
 
 def test_worker_connector_passes_only_pool_parameters():
