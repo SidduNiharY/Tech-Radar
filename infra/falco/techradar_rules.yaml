@@ -100,9 +100,8 @@
         )
       ) or (
         container.name startswith "techradar-voice-live" and not (
-          fd.rnet in (127.0.0.0/8, 100.64.0.0/10) or
-          fd.rip = "::1" or
-          fd.rip startswith "fd7a:115c:a1e0:"
+          fd.rnet in (127.0.0.0/8, 100.64.0.0/10, fd7a:115c:a1e0::/48) or
+          fd.rip = "::1"
         )
       )
     )
