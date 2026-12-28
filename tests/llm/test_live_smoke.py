@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,8 @@ class Out(BaseModel):
 @pytest.mark.live
 async def test_live_smoke() -> None:
     roles = load_roles(Path("infra/models/roles.yaml"))
-    completer = LiteLLMCompleter(roles, "http://127.0.0.1:11434")
+    ollama_url = os.environ.get("TR_OLLAMA_BASE_URL", "http://127.0.0.1:11435")
+    completer = LiteLLMCompleter(roles, ollama_url)
     result = await complete_json(
         completer,
         Role.WORKER,
