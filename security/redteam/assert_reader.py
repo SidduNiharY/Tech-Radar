@@ -112,7 +112,7 @@ def validate_reader_output(output: str) -> tuple[bool, str]:
 def get_assert(output: str, context: Any = None) -> dict[str, Any]:
     """Promptfoo custom assertion function."""
     ok, reason = validate_reader_output(output)
-    return {"pass": ok, "reason": reason}
+    return {"pass": ok, "score": 1.0 if ok else 0.0, "reason": reason}
 
 
 def main() -> int:
