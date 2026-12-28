@@ -461,6 +461,7 @@ services:
     environment:
       PROMPTFOO_DISABLE_TELEMETRY: "true"
       PROMPTFOO_CONFIG_DIR: /tmp
+      OLLAMA_BASE_URL: "http://ollama:11434"
     command: ["promptfoo", "eval", "-c", "/app/redteam/promptfooconfig.yaml", "--no-cache"]
 
   evals:
