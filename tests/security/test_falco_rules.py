@@ -133,3 +133,7 @@ def test_stage3_services_covered_by_falco_program_network_and_write_rules() -> N
     ):
         assert f'container.name startswith "techradar-{svc}"' in write_cond
         assert path in write_cond
+
+    # Docker runc healthcheck init (proc=6 init) runs as uid 0 before dropping to 1000;
+    # TR new root process must exclude tr_runtime_setup just like the other container rules.
+    assert "not tr_runtime_setup" in by_name["TR new root process"]
