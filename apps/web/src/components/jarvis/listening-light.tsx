@@ -27,7 +27,7 @@ export function ListeningLight({ state }: ListeningLightProps) {
     },
     off: {
       label: "Microphone Inactive",
-      color: "text-zinc-500 border-zinc-800 bg-zinc-900/40",
+      color: "text-zinc-400 border-zinc-800 bg-zinc-900/40",
       dot: "bg-zinc-600",
       icon: ShieldAlert,
       description: "Microphone tracks destroyed. Listening halted.",

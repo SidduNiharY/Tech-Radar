@@ -74,7 +74,7 @@ export function SecurityAlertList({
                   </span>
                 )}
               </div>
-              <time className="font-mono text-[11px] text-zinc-500">
+              <time className="font-mono text-[11px] text-zinc-400">
                 {alert.at}
               </time>
             </div>
@@ -143,7 +143,7 @@ export function HeartbeatCard({
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="obsidian-panel p-4">
-          <div className="font-mono text-xs uppercase text-zinc-500">
+          <div className="font-mono text-xs uppercase text-zinc-400">
             Critical alerts (24h)
           </div>
           <div
@@ -156,7 +156,7 @@ export function HeartbeatCard({
         </div>
 
         <div className="obsidian-panel p-4">
-          <div className="font-mono text-xs uppercase text-zinc-500">
+          <div className="font-mono text-xs uppercase text-zinc-400">
             Warnings (24h)
           </div>
           <div

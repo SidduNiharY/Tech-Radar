@@ -161,7 +161,7 @@ export default function LibraryPage(): React.JSX.Element {
               Files are uploaded via BFF to the intake folder, scanned by ClamAV, and parsed offline (max 300 MB).
             </p>
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 self-start rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 sm:self-center">
+          <label className="inline-flex cursor-pointer items-center gap-2 self-start rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 sm:self-center">
             <Upload className="h-3.5 w-3.5" />
             <span>{uploading ? "Uploading..." : "Choose File"}</span>
             <input
@@ -228,7 +228,7 @@ export default function LibraryPage(): React.JSX.Element {
                         </span>
                       )}
                     </div>
-                    <div className="font-mono text-xs text-zinc-500">
+                    <div className="font-mono text-xs text-zinc-400">
                       {doc.n_chapters} chapters · Trust: {doc.trust}
                       {doc.ready_at
                         ? ` · Ready ${new Date(doc.ready_at).toLocaleDateString()}`
@@ -278,12 +278,12 @@ export default function LibraryPage(): React.JSX.Element {
                           >
                             <div className="min-w-0">
                               <div className="break-words text-sm text-zinc-200">
-                                <span className="mr-2 font-mono text-xs text-zinc-500">
+                                <span className="mr-2 font-mono text-xs text-zinc-400">
                                   {ch.ordinal}.
                                 </span>
                                 {ch.title}
                               </div>
-                              <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                              <div className="mt-0.5 font-mono text-[11px] text-zinc-400">
                                 {ch.pages ? `Pages ${ch.pages}` : "No page range"}
                                 {ch.has_summary ? " · Summarized" : ""}
                               </div>

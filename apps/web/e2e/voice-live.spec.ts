@@ -16,16 +16,16 @@ test.describe("Live Voice Coach screen (/voice/live, Phase 9 Task 4)", () => {
     page,
   }) => {
     await page.goto("/voice/live?mock=1");
-    await expect(page.locator("[data-state='idle']")).toBeVisible();
+    await expect(page.locator("main [data-state='idle']")).toBeVisible();
 
     await page.getByRole("button", { name: "Start" }).click();
-    await expect(page.locator("[data-state='listening']")).toBeVisible();
+    await expect(page.locator("main [data-state='listening']")).toBeVisible();
 
     await emitVoiceLiveEvent(page, { type: "bot-thinking" });
-    await expect(page.locator("[data-state='thinking']")).toBeVisible();
+    await expect(page.locator("main [data-state='thinking']")).toBeVisible();
 
     await emitVoiceLiveEvent(page, { type: "bot-started-speaking" });
-    await expect(page.locator("[data-state='talking']")).toBeVisible();
+    await expect(page.locator("main [data-state='talking']")).toBeVisible();
 
     await emitVoiceLiveEvent(page, {
       type: "user-transcription",
@@ -47,7 +47,7 @@ test.describe("Live Voice Coach screen (/voice/live, Phase 9 Task 4)", () => {
     expect(await page.locator("[data-speaker='user'] img").count()).toBe(0);
 
     await page.getByRole("button", { name: "Stop" }).click();
-    await expect(page.locator("[data-state='idle']")).toBeVisible();
+    await expect(page.locator("main [data-state='idle']")).toBeVisible();
   });
 
   test("prefers-reduced-motion renders the 2D fallback orb", async ({
@@ -57,7 +57,7 @@ test.describe("Live Voice Coach screen (/voice/live, Phase 9 Task 4)", () => {
     const page = await ctx.newPage();
     try {
       await page.goto("/voice/live?mock=1");
-      await expect(page.locator("[data-fallback='2d']")).toBeVisible();
+      await expect(page.locator("main [data-fallback='2d']")).toBeVisible();
     } finally {
       await ctx.close();
     }
@@ -70,6 +70,7 @@ test.describe("Live Voice Coach screen (/voice/live, Phase 9 Task 4)", () => {
 
     await page.getByRole("button", { name: /Read Aloud/i }).click();
     await page.getByRole("button", { name: "Start" }).click();
+    await expect(page.locator("main [data-state='listening']")).toBeVisible();
 
     await emitVoiceLiveEvent(page, {
       type: "passage",
@@ -92,8 +93,10 @@ test.describe("Live Voice Coach screen (/voice/live, Phase 9 Task 4)", () => {
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Stop" }).click();
+    await expect(page.locator("main [data-state='idle']")).toBeVisible();
     await page.getByRole("button", { name: /Shadowing/i }).click();
     await page.getByRole("button", { name: "Start" }).click();
+    await expect(page.locator("main [data-state='listening']")).toBeVisible();
 
     await emitVoiceLiveEvent(page, {
       type: "shadowing-pitch",

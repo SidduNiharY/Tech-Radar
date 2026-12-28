@@ -300,10 +300,12 @@ test.describe("Web Security & Accessibility Suite (Phase 4 Task 7)", () => {
     expect(csp1).toContain("form-action 'self'");
     expect(csp1).toContain("connect-src 'self'");
     expect(csp1).not.toContain("unsafe-eval");
-    expect(csp1).not.toContain("unsafe-inline';"); // only style-src allows unsafe-inline, never script-src
-    expect(csp1.split(";").find((d) => d.trim().startsWith("script-src"))).not.toContain(
-      "unsafe-inline"
-    );
+    // Only style-src allows 'unsafe-inline'; every other directive (including script-src) must forbid it.
+    for (const directive of csp1.split(";").map((d) => d.trim()).filter(Boolean)) {
+      if (!directive.startsWith("style-src")) {
+        expect(directive).not.toContain("unsafe-inline");
+      }
+    }
 
     const nonce1 = extractNonce(csp1);
     const nonce2 = extractNonce(csp2);
@@ -330,16 +332,22 @@ test.describe("Web Security & Accessibility Suite (Phase 4 Task 7)", () => {
     await stubCleanBffApis(page);
     await page.goto("/today");
 
-    // Browser CSP blocks eval() and blocks direct connections to internal http://api:8000
-    const evalOutcome = await page.evaluate(() => {
-      try {
-        // eslint-disable-next-line no-eval
-        eval("1 + 1");
-        return "allowed";
-      } catch {
-        return "blocked";
-      }
-    });
+    // Browser CSP blocks eval()/Function() in page execution context (outside CDP console bypass)
+    // and blocks direct connections to internal http://api:8000.
+    const evalOutcome = await page.evaluate(
+      () =>
+        new Promise<string>((resolve) => {
+          window.setTimeout(() => {
+            try {
+              const fn = new Function("return 1 + 1");
+              fn();
+              resolve("allowed");
+            } catch {
+              resolve("blocked");
+            }
+          }, 0);
+        })
+    );
     expect(evalOutcome).toBe("blocked");
 
     const directApiOutcome = await page.evaluate(() =>

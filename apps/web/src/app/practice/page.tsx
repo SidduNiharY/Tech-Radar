@@ -247,7 +247,7 @@ export default function PracticePage(): React.JSX.Element {
             </div>
 
             <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-5">
-              <div className="font-mono text-[11px] uppercase text-zinc-500">
+              <div className="font-mono text-[11px] uppercase text-zinc-400">
                 Front
               </div>
               <p className="mt-2 whitespace-pre-wrap break-words text-base text-zinc-100">
@@ -374,7 +374,7 @@ export default function PracticePage(): React.JSX.Element {
                   setChosen(null);
                   setOutcome(null);
                 }}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
                 Next Question
               </button>
