@@ -194,7 +194,7 @@
   desc: A process with UID 0 started in a container not excepted in root_start
   condition: >
     evt.type in (execve, execveat) and
-    tr_app_container and user.uid = 0 and
+    tr_app_container and not tr_runtime_setup and user.uid = 0 and
     not (
       container.name startswith "techradar-postgres" or
       container.name startswith "techradar-squid" or

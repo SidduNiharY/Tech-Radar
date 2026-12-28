@@ -27,6 +27,17 @@ def test_telegram_like_token_redacted(caplog_json):
     assert "AAEhBP0av28" not in caplog_json()
 
 
+def test_telegram_url_in_non_string_arg_redacted(caplog_json):
+    class FakeUrl:
+        def __str__(self) -> str:
+            return "https://api.telegram.org/bot1234567890:AAEhBP0av28AAAAAAAAAAAAAAAAAAAAAAAA/getUpdates"
+
+    logging.getLogger("t").info("HTTP Request: POST %s", FakeUrl())
+    out = caplog_json()
+    assert "AAEhBP0av28" not in out
+    assert "https://api.telegram.org/bot[REDACTED]/getUpdates" in out
+
+
 def test_db_url_password_redacted(caplog_json):
     logging.getLogger("t").info("postgresql+psycopg://tr_app:hunter2@postgres:5432/techradar")
     assert "hunter2" not in caplog_json() and "tr_app:[REDACTED]@" in caplog_json()

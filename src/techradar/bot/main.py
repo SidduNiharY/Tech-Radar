@@ -437,6 +437,9 @@ def main() -> None:
     settings = get_settings()
     token = read_secret("telegram_bot_token", settings.secrets_dir)
     configure_logging(secrets=[token])
+    # Silence httpx INFO request logging so Telegram Bot API URLs never appear in logs (SEC-10).
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     app = Application.builder().token(token).post_init(post_init).build()
     # Phase 9: every group message goes to the group handler first (leave, ignore or

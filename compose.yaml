@@ -350,6 +350,11 @@ services:
       - clamav-db:/var/lib/clamav
       - ./infra/clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro
     command: ["--foreground", "--daemon", "--checks=12"]
+    healthcheck:
+      test: ["CMD", "freshclam", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
   ollama:
