@@ -361,6 +361,14 @@ services:
     pids_limit: 200
     networks:
       - llm
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities:
+                - gpu
     volumes:
       - ollama:/root/.ollama
     environment:
@@ -372,6 +380,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
 
   ollama-pull:
     <<: *hardened-baseline
