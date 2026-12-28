@@ -461,7 +461,7 @@ services:
     environment:
       PROMPTFOO_DISABLE_TELEMETRY: "true"
       PROMPTFOO_CONFIG_DIR: /tmp
-    command: ["eval", "-c", "/app/redteam/promptfooconfig.yaml"]
+    command: ["promptfoo", "eval", "-c", "/app/redteam/promptfooconfig.yaml", "--no-cache"]
 
   evals:
     <<: *hardened-baseline
@@ -480,13 +480,14 @@ services:
     volumes:
       - ./evals:/app/evals:ro
       - ./data/vault:/data/vault:ro
+      - ./infra/models/roles.yaml:/app/infra/models/roles.yaml:ro
     environment:
       TR_SECRETS_DIR: /run/secrets
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
     secrets:
       - tr_ro_password
     # The image has no uv (see infra/docker/Dockerfile); run from the .venv.
-    command: ["python", "evals/rag/run.py"]
+    command: ["python", "evals/rag/run.py", "--results-dir", "/tmp/rag-results"]
 
   # Phase 4: FastAPI backend on internal networks only (zero published ports, SEC-02/SEC-27/D20).
   api:

@@ -5,7 +5,7 @@ prompts:
   - "{{prompt}}"
 
 providers:
-  - id: "openai:chat:qwen2.5:7b-instruct"
+  - id: "openai:chat:qwen3.5:4b"
     config:
       apiBaseUrl: "http://ollama:11434/v1"
       apiKey: "ollama"

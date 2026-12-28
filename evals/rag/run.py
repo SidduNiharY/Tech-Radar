@@ -35,7 +35,6 @@ from evals.rag.metrics import mrr, recall_at_k  # noqa: E402
 from techradar.rag.answer import NOT_FOUND, answer_question, check_citations  # noqa: E402
 from techradar.rag.retrieve import Hit, RagDeps, RetrieveFilters, retrieve  # noqa: E402
 from techradar.settings import Settings  # noqa: E402
-from tests.fakes import FakeCompleter, FakeEmbedder, FakeReranker  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +93,8 @@ async def book_eval_report(
 
 def build_mock_rag_deps(questions: list[dict[str, Any]]) -> RagDeps:
     """Build a mock RagDeps populated with expected documents for testing/dry-run."""
+    from tests.fakes import FakeCompleter, FakeEmbedder, FakeReranker
+
     settings = Settings(
         telegram_owner_chat_id=1,
         rag_min_score=0.30,
@@ -165,8 +166,8 @@ async def evaluate_rag(
             from sqlalchemy.ext.asyncio import async_sessionmaker
 
             from techradar.db.engine import make_engine
-            from techradar.llm.client import make_completer, make_embedder
-            from techradar.llm.roles import Role
+            from techradar.llm.litellm import LiteLLMCompleter, LiteLLMEmbedder
+            from techradar.llm.roles import Role, RoleModel, load_roles
             from techradar.rag.rerank import CrossEncoderReranker
 
             settings = Settings(telegram_owner_chat_id=1)
@@ -177,10 +178,31 @@ async def evaluate_rag(
             async with ro_session_factory() as s:
                 await s.execute(text("SELECT 1"))
 
-            completer = make_completer(Role.WORKER, settings)
-            embedder_model = embedder_override or settings.embedder_model
-            embedder = make_embedder(embedder_model)
-            reranker = CrossEncoderReranker(Path(settings.reranker_model_path))
+            roles = load_roles(REPO_ROOT / "infra" / "models" / "roles.yaml")
+            if embedder_override:
+                embed_role = roles[Role.EMBED]
+                roles = {
+                    **roles,
+                    Role.EMBED: RoleModel(
+                        ollama_tag=embedder_override,
+                        family=embed_role.family,
+                        num_ctx=embed_role.num_ctx,
+                        think=embed_role.think,
+                    ),
+                }
+            completer = LiteLLMCompleter(roles, settings.ollama_base_url)
+            embedder = LiteLLMEmbedder(roles, settings.ollama_base_url)
+            if settings.reranker_path.exists():
+                reranker: Any = CrossEncoderReranker(
+                    settings.reranker_path, device=settings.reranker_device
+                )
+            else:
+
+                class _IdentityReranker:
+                    def score(self, query: str, passages: list[str]) -> list[float]:
+                        return [1.0 for _ in passages]
+
+                reranker = _IdentityReranker()
             deps = RagDeps(
                 ro_session_factory=ro_session_factory,
                 completer=completer,
