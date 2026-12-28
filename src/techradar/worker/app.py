@@ -34,4 +34,8 @@ async def _role_reload(call_next, context, worker):  # type: ignore[no-untyped-d
     return await role_reload_middleware(call_next, context, worker)
 
 
-app = App(connector=connector, worker_defaults={"worker_middleware": [_role_reload]})
+app = App(
+    connector=connector,
+    import_paths=["techradar.worker.tasks"],
+    worker_defaults={"worker_middleware": [_role_reload]},
+)

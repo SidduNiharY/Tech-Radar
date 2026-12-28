@@ -62,18 +62,30 @@ export function resolveApiBaseUrl(
   return raw.replace(/\/+$/, "");
 }
 
+let cachedDefaultToken: { path: string; value: string } | null = null;
+
 /**
  * Reads the FastAPI service token from file, failing closed in production.
+ * Caches the default secret file in memory so Next.js does not re-open
+ * `/run/secrets/api_service_token` on every BFF request.
  */
 export function readServiceToken(
   env: Record<string, string | undefined> = process.env,
-  readFile: (path: string, encoding: BufferEncoding) => string = (p, enc) =>
-    readFileSync(p, enc)
+  readFile?: (path: string, encoding: BufferEncoding) => string
 ): string {
   const tokenPath = (env.TR_API_SERVICE_TOKEN_FILE || DEFAULT_TOKEN_FILE).trim();
+  const useDefaultReader = readFile === undefined && env === process.env;
+  if (useDefaultReader && cachedDefaultToken && cachedDefaultToken.path === tokenPath) {
+    return cachedDefaultToken.value;
+  }
+
+  const reader = readFile ?? ((p: string, enc: BufferEncoding) => readFileSync(p, enc));
   try {
-    const token = readFile(tokenPath, "utf8").trim();
+    const token = reader(tokenPath, "utf8").trim();
     if (token.length > 0) {
+      if (useDefaultReader) {
+        cachedDefaultToken = { path: tokenPath, value: token };
+      }
       return token;
     }
   } catch {

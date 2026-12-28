@@ -56,7 +56,7 @@
   items: [python, procrastinate, ffmpeg, ffprobe]
 
 - list: tr_web_programs
-  items: [node]
+  items: [node, "next-server (v"]
 
 - list: tr_worker_programs
   items: [python, procrastinate]
