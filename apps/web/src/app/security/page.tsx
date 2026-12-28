@@ -105,7 +105,7 @@ export default function SecurityPage(): React.JSX.Element {
               <span>Alert text is rendered strictly as plain text (SEC-28).</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="font-mono text-xs text-zinc-500">Window:</span>
+              <span className="font-mono text-xs text-zinc-400">Window:</span>
               {DAY_OPTIONS.map((d) => (
                 <button
                   key={d}

@@ -170,7 +170,7 @@ export default function TodayPage(): React.JSX.Element {
                     <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-400">
                       {SECTION_LABELS[section] ?? section}
                     </h2>
-                    <span className="rounded bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-500">
+                    <span className="rounded bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-400">
                       {items.length}
                     </span>
                   </div>
@@ -246,7 +246,7 @@ export default function TodayPage(): React.JSX.Element {
                             <div className="grid grid-cols-1 gap-3 rounded-lg border border-zinc-800 bg-zinc-950/80 p-3.5 text-sm sm:grid-cols-2">
                               {q.why && (
                                 <div>
-                                  <div className="font-mono text-[11px] uppercase text-zinc-500">
+                                  <div className="font-mono text-[11px] uppercase text-zinc-400">
                                     Why it happened
                                   </div>
                                   <p className="mt-1 break-words text-zinc-200">{q.why}</p>
@@ -254,7 +254,7 @@ export default function TodayPage(): React.JSX.Element {
                               )}
                               {q.what_changes && (
                                 <div>
-                                  <div className="font-mono text-[11px] uppercase text-zinc-500">
+                                  <div className="font-mono text-[11px] uppercase text-zinc-400">
                                     What changes
                                   </div>
                                   <p className="mt-1 break-words text-zinc-200">
@@ -264,7 +264,7 @@ export default function TodayPage(): React.JSX.Element {
                               )}
                               {q.how_it_affects_me && (
                                 <div className="sm:col-span-2">
-                                  <div className="font-mono text-[11px] uppercase text-zinc-500">
+                                  <div className="font-mono text-[11px] uppercase text-zinc-400">
                                     How it affects my goals
                                   </div>
                                   <p className="mt-1 break-words text-zinc-200">
@@ -340,7 +340,7 @@ export default function TodayPage(): React.JSX.Element {
                 <button
                   type="submit"
                   disabled={!takeText.trim() || takeBusy}
-                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+                  className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
                 >
                   {takeBusy ? "Saving..." : "Save Take"}
                 </button>

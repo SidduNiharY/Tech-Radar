@@ -111,7 +111,7 @@ export function Nav(): React.JSX.Element {
         >
           {NAV_GROUPS.map((group) => (
             <div key={group.key}>
-              <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 {group.label}
               </div>
               <div className="space-y-0.5">

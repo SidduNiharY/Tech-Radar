@@ -153,7 +153,7 @@ export default function VoicePage(): React.JSX.Element {
               >
                 <div className="flex w-full items-center justify-between font-mono text-xs">
                   <span>Session #{s.id}</span>
-                  <span className="text-zinc-500">{Math.round(s.duration_s)}s</span>
+                  <span className="text-zinc-400">{Math.round(s.duration_s)}s</span>
                 </div>
                 <div className="font-mono text-[11px] text-zinc-400">
                   {new Date(s.created_at).toLocaleString()} · {s.status}
@@ -207,25 +207,25 @@ export default function VoicePage(): React.JSX.Element {
                 {report.metrics && (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 font-mono text-xs">
                     <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-                      <div className="text-zinc-500">Pace</div>
+                      <div className="text-zinc-400">Pace</div>
                       <div className="mt-1 text-base font-bold text-zinc-100">
                         {Math.round(report.metrics.words_per_min)} WPM
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-                      <div className="text-zinc-500">Fillers</div>
+                      <div className="text-zinc-400">Fillers</div>
                       <div className="mt-1 text-base font-bold text-zinc-100">
                         {report.metrics.filler_count} ({report.metrics.fillers_per_min.toFixed(1)}/m)
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-                      <div className="text-zinc-500">Long Pauses</div>
+                      <div className="text-zinc-400">Long Pauses</div>
                       <div className="mt-1 text-base font-bold text-zinc-100">
                         {report.metrics.long_pauses}
                       </div>
                     </div>
                     <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3">
-                      <div className="text-zinc-500">Vocab Diversity</div>
+                      <div className="text-zinc-400">Vocab Diversity</div>
                       <div className="mt-1 text-base font-bold text-zinc-100">
                         {(report.metrics.type_token_ratio * 100).toFixed(0)}%
                       </div>

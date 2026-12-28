@@ -254,13 +254,13 @@ function AskContent(): React.JSX.Element {
           </label>
 
           <div className="flex items-center gap-3">
-            <span className="font-mono text-xs text-zinc-500">
+            <span className="font-mono text-xs text-zinc-400">
               {question.length}/500
             </span>
             <button
               type="submit"
               disabled={!question.trim() || busy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" />
               {busy ? "Asking..." : "Ask"}
@@ -362,7 +362,7 @@ function AskContent(): React.JSX.Element {
                             </div>
                           )}
                           {c.doc_path && (
-                            <div className="mt-0.5 break-all font-mono text-[10px] text-zinc-500">
+                            <div className="mt-0.5 break-all font-mono text-[10px] text-zinc-400">
                               {c.doc_path}
                             </div>
                           )}

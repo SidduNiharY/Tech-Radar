@@ -13,7 +13,8 @@ export function MuteSwitch({ isMuted, onToggleMute }: MuteSwitchProps) {
     <button
       type="button"
       onClick={onToggleMute}
-      aria-label={isMuted ? "Unmute" : "Mute"}
+      aria-pressed={isMuted}
+      aria-label={isMuted ? "Muted (Tracks Stopped) - Unmute" : "Hardware Mic Active - Mute"}
       className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-medium border transition-all ${
         isMuted
           ? "border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"

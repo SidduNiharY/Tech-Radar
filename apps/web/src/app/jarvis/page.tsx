@@ -570,7 +570,7 @@ export default function JarvisPage(): React.JSX.Element {
               <button
                 type="button"
                 onClick={() => void startSession()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-mono text-xs font-semibold text-white hover:bg-emerald-500"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 font-mono text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
                 <Play className="h-3.5 w-3.5" />
                 Start Session
@@ -591,7 +591,7 @@ export default function JarvisPage(): React.JSX.Element {
         <Orb state={orbState} size={96} onClick={handleOrbClick} />
 
         <div className="text-center">
-          <div className="font-mono text-xs uppercase tracking-widest text-zinc-500">
+          <div className="font-mono text-xs uppercase tracking-widest text-zinc-400">
             Status: {orbState}
           </div>
           <p className="mt-1 text-xs text-zinc-400">
@@ -676,7 +676,7 @@ export default function JarvisPage(): React.JSX.Element {
           <button
             type="submit"
             disabled={!transcriptInput.trim() || busy}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" />
             {busy ? "Sending..." : "Send"}
@@ -758,7 +758,7 @@ export default function JarvisPage(): React.JSX.Element {
                       {w.summary}
                     </p>
                     {w.tap_by && (
-                      <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                      <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
                         Expires: {new Date(w.tap_by).toLocaleString()}
                       </div>
                     )}
@@ -795,7 +795,7 @@ export default function JarvisPage(): React.JSX.Element {
                 >
                   <div className="min-w-0">
                     <p className="break-words text-xs text-zinc-200">{w.summary}</p>
-                    <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                    <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
                       {w.status} · {new Date(w.at).toLocaleString()}
                     </div>
                   </div>
