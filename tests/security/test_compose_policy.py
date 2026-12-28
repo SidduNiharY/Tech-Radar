@@ -682,6 +682,8 @@ def test_searxng_and_changedetection_route_exclusively_via_squid(compose_data):
     assert sx["healthcheck"]["test"][1].endswith("/python")
     assert sx["environment"]["HTTP_PROXY"] == "http://squid:3128"
     assert sx["environment"]["HTTPS_PROXY"] == "http://squid:3128"
+    assert sx["environment"]["NO_PROXY"] == "127.0.0.1,localhost"
+    assert "ProxyHandler({})" in sx["healthcheck"]["test"][-1]
 
     cd = compose_data["services"]["changedetection"]
     assert "ports" not in cd
@@ -693,6 +695,8 @@ def test_searxng_and_changedetection_route_exclusively_via_squid(compose_data):
     assert cd["secrets"] == ["changedetection_api_key"]
     assert cd["environment"]["HTTP_PROXY"] == "http://squid:3128"
     assert cd["environment"]["HTTPS_PROXY"] == "http://squid:3128"
+    assert cd["environment"]["NO_PROXY"] == "127.0.0.1,localhost"
+    assert "ProxyHandler({})" in cd["healthcheck"]["test"][-1]
 
 
 def test_gpu_stats_is_isolated_read_only_with_utility_capability_only(compose_data):
