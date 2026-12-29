@@ -38,6 +38,7 @@ from techradar.voice_live.identity import (
     host_ok,
     load_voice_live_token,
     owner_ok,
+    same_origin_tailscale_browser_ok,
     token_ok,
 )
 from techradar.voice_live.jarvis_mode import ApiVoiceClient, GpuLeaseCoordinator
@@ -72,6 +73,7 @@ class VoiceLiveConfig(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=DEFAULT_VOICE_LIVE_PORT, ge=1, le=65535)
     allowed_hosts: tuple[str, ...] = ("127.0.0.1:7860", "localhost:7860")
+    public_origin: str | None = None
     owner_login: str | None = None
     voice_live_token: str | None = None
     data_dir: Path = Path("/data/voice-live")
@@ -122,6 +124,7 @@ class VoiceLiveConfig(BaseModel):
             host=host,
             port=port,
             allowed_hosts=allowed,
+            public_origin=public_origin,
             owner_login=owner_login,
             voice_live_token=token,
             data_dir=data_dir,
@@ -248,8 +251,14 @@ class VoiceLiveServer:
 
     def _authorize_request(self, request: Request) -> None:
         headers = request.headers
-        if self.config.voice_live_token is not None and not token_ok(
-            headers, self.config.voice_live_token
+        # Same-origin Tailscale Serve browser sessions authenticate via Tailscale-User-Login
+        # + strict Host + exact Origin + X-TR-Request: 1 (SEC-27/51/54) without exposing a
+        # server secret to browser JS. Direct/loopback callers must still present X-Voice-Token.
+        browser_ok = same_origin_tailscale_browser_ok(headers, self.config.public_origin)
+        if (
+            self.config.voice_live_token is not None
+            and not browser_ok
+            and not token_ok(headers, self.config.voice_live_token)
         ):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
 

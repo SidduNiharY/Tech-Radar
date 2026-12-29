@@ -106,6 +106,10 @@ python:
   yara-x:
     why: VirusTotal Rust YARA-X engine (cp39-abi3 wheels, memory-safe) for compiled rule scanning of raw untrusted uploads in the Intake Gateway parser sandbox (SEC-06)
     approved: "2026-12-19"
+  # Stage 4, owner decision 2026-12-29 (SEC-52): real-time WebRTC streaming for live Jarvis voice.
+  aiortc:
+    why: Real-time local WebRTC audio and DataChannel transport for hands-free live Jarvis voice (Phase 9/12)
+    approved: "2026-12-29"
   # Stage 3, owner decisions 2026-12-23 (SEC-52): practice/NLP, voice, live voice, MCP, GPU telemetry.
   faster-whisper:
     why: Local CTranslate2 Whisper speech-to-text for offline voice-worker and voice-live (Phase 6/9)
