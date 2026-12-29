@@ -21,7 +21,7 @@ from techradar.voice.engines import (
     load_engines,
     verify_model_dir,
 )
-from techradar.voice.speak import KokoroOnnxSpeaker
+from techradar.voice.speak import KokoroOnnxSpeaker, _patch_phonemizer_for_noexec_tmp
 from techradar.voice.transcribe import FILLER_PROMPT
 
 
@@ -263,3 +263,61 @@ def test_load_engines_rejects_unsafe_weights_and_loads_verified_dir(tmp_path: Pa
     assert isinstance(engines.transcriber, FasterWhisperTranscriber)
     assert isinstance(engines.phoneme_model, Wav2Vec2PhonemeModel)
     assert isinstance(engines.speaker, KokoroOnnxSpeaker)
+
+
+def test_patch_phonemizer_sets_library_path_without_copying_to_tmp(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Patched EspeakAPI.__init__ must load in-place and set _library_path for properties."""
+    import ctypes
+    import types
+
+    loaded: list[str] = []
+
+    class FakeLib:
+        def espeak_Initialize(self, *_args: Any) -> int:
+            return 22050
+
+    class FakeEspeakAPI:
+        def _shared_library_path(self, _lib: Any) -> Path:
+            return tmp_path / "libespeak-ng.so"
+
+        def _version(self) -> tuple[int, int]:
+            return (1, 51)
+
+        @staticmethod
+        def _data_path_argument(data_path: Any, _ver: Any, _tmp: Any) -> bytes:
+            return str(data_path).encode()
+
+        @staticmethod
+        def _unload(_lib: Any) -> None:
+            pass
+
+        @staticmethod
+        def _delete(_lib: Any, _tmp: Any) -> None:
+            pass
+
+    fake_api_mod = types.ModuleType("phonemizer.backend.espeak.api")
+    fake_api_mod.EspeakAPI = FakeEspeakAPI  # type: ignore[attr-defined]
+    fake_espeak_mod = types.ModuleType("phonemizer.backend.espeak")
+    fake_espeak_mod.api = fake_api_mod  # type: ignore[attr-defined]
+    fake_backend_mod = types.ModuleType("phonemizer.backend")
+    fake_backend_mod.espeak = fake_espeak_mod  # type: ignore[attr-defined]
+    fake_root_mod = types.ModuleType("phonemizer")
+    fake_root_mod.backend = fake_backend_mod  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "phonemizer", fake_root_mod)
+    monkeypatch.setitem(sys.modules, "phonemizer.backend", fake_backend_mod)
+    monkeypatch.setitem(sys.modules, "phonemizer.backend.espeak", fake_espeak_mod)
+    monkeypatch.setitem(sys.modules, "phonemizer.backend.espeak.api", fake_api_mod)
+    monkeypatch.setattr(
+        ctypes.cdll,
+        "LoadLibrary",
+        lambda path: (loaded.append(path), FakeLib())[1],
+    )
+
+    _patch_phonemizer_for_noexec_tmp()
+    inst = FakeEspeakAPI(tmp_path / "libespeak-ng.so", tmp_path / "data")  # type: ignore[call-arg]
+    assert loaded == [str(tmp_path / "libespeak-ng.so")]
+    assert inst._library_path == tmp_path / "libespeak-ng.so"  # type: ignore[attr-defined]
+    assert not any(Path(inst._tempdir).iterdir())  # type: ignore[attr-defined]
