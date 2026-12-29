@@ -69,11 +69,11 @@ export function CitationDrawer({
       className="fixed inset-0 z-50 flex justify-end"
     >
       <div
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+        className="fixed inset-0 bg-slate-950/80 backdrop-blur-md"
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-zinc-800 bg-[#09090b] text-zinc-100 shadow-2xl">
+      <div className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-slate-700/70 bg-[#070d1c]/95 text-slate-100 shadow-2xl backdrop-blur-xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <span className="rounded border border-emerald-800 bg-emerald-950 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-400">

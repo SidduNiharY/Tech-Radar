@@ -35,7 +35,9 @@ from techradar.settings import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 MAX_BODY: int = 65_536
+VOICE_TURN_MAX_BODY: int = 1_048_576
 UPLOAD_PATHS: frozenset[tuple[str, str]] = frozenset({("POST", "/v1/library/uploads")})
+VOICE_TURN_PATHS: frozenset[tuple[str, str]] = frozenset({("POST", "/v1/jarvis/voice-turn")})
 ALLOWED_HOSTS = ["api", "localhost", "127.0.0.1"]
 TEST_HOST = "testserver"  # what Starlette's TestClient sends; never trusted in production
 
@@ -68,7 +70,14 @@ class BodyLimit:
             await self.app(scope, receive, send)
             return
         is_upload = (scope.get("method"), scope.get("path")) in self.upload_paths
-        limit = self.upload_max_body if is_upload else self.max_body
+        is_voice_turn = (scope.get("method"), scope.get("path")) in VOICE_TURN_PATHS
+        limit = (
+            self.upload_max_body
+            if is_upload
+            else VOICE_TURN_MAX_BODY
+            if is_voice_turn
+            else self.max_body
+        )
         for name, value in scope["headers"]:
             if name == b"content-length":
                 if not value.isdigit():

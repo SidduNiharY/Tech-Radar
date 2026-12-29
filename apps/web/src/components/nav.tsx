@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   TrendingUp,
   User,
   X,
@@ -66,41 +67,43 @@ export function Nav(): React.JSX.Element {
         key={item.href}
         href={item.href}
         className={clsx(
-          "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+          "group relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150",
           active
-            ? "border border-emerald-500/40 bg-[#121215] text-zinc-100"
-            : "border border-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+            ? "border border-cyan-400/35 bg-gradient-to-r from-cyan-500/15 via-indigo-500/15 to-transparent text-slate-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+            : "border border-transparent text-slate-300 hover:bg-slate-800/50 hover:text-slate-50"
         )}
       >
         <Icon
           className={clsx(
-            "h-4 w-4 shrink-0",
-            active ? "text-emerald-400" : "text-zinc-400 group-hover:text-zinc-200"
+            "h-4 w-4 shrink-0 transition-colors",
+            active ? "text-cyan-300" : "text-slate-400 group-hover:text-cyan-200"
           )}
         />
-        <span className="truncate flex-1">{item.name}</span>
-        {active && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+        <span className="flex-1 truncate">{item.name}</span>
+        {active && (
+          <span className="h-1.5 w-1.5 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
+        )}
       </Link>
     );
   };
 
   return (
     <>
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col border-r border-white/10 bg-[#09090b] p-4 min-h-screen">
+      {/* Desktop Midnight Glass Sidebar */}
+      <aside className="hidden min-h-screen shrink-0 flex-col border-r border-slate-800/75 bg-[#070c18]/85 p-4 backdrop-blur-xl md:flex md:w-64">
         <Link
           href="/"
-          className="mb-6 flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.03]"
+          className="mb-6 flex items-center gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/55 px-3 py-2.5 transition-all hover:border-cyan-400/35 hover:bg-slate-900/80"
         >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#121215] text-emerald-400">
-            <Cpu className="h-5 w-5" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400/25 via-indigo-500/25 to-emerald-400/20 text-cyan-300 ring-1 ring-cyan-400/35">
+            <Sparkles className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold uppercase tracking-wide text-zinc-100">
+            <div className="truncate text-sm font-bold tracking-tight text-slate-50">
               TechRadar
             </div>
-            <div className="truncate font-mono text-[11px] text-zinc-400">
-              Local Knowledge OS
+            <div className="truncate text-[11px] font-medium text-cyan-300/80">
+              Personal AI Studio
             </div>
           </div>
         </Link>
@@ -111,7 +114,7 @@ export function Nav(): React.JSX.Element {
         >
           {NAV_GROUPS.map((group) => (
             <div key={group.key}>
-              <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              <div className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -124,7 +127,7 @@ export function Nav(): React.JSX.Element {
         </nav>
       </aside>
 
-      {/* Mobile More Drawer (keeps 375px dock uncluttered with zero overflow) */}
+      {/* Mobile More Drawer */}
       {drawerOpen && (
         <div
           role="dialog"
@@ -133,25 +136,25 @@ export function Nav(): React.JSX.Element {
           className="fixed inset-0 z-50 flex flex-col justify-end md:hidden"
         >
           <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+            className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm"
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t border-white/10 bg-[#0d0d10] p-4 pb-6">
+          <div className="relative z-10 max-h-[80vh] overflow-y-auto rounded-t-3xl border-t border-slate-700/70 bg-[#0b1222]/95 p-5 pb-7 backdrop-blur-xl">
             <div className="mb-4 flex items-center justify-between">
-              <span className="font-mono text-xs uppercase tracking-wider text-zinc-400">
-                More Workspaces
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                All Workspaces
               </span>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
                 aria-label="Close navigation menu"
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-slate-50"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               {secondaryMobileItems.map((item) => {
                 const active = isCurrent(item.href);
                 const Icon = ICONS[item.icon];
@@ -161,10 +164,10 @@ export function Nav(): React.JSX.Element {
                     href={item.href}
                     onClick={() => setDrawerOpen(false)}
                     className={clsx(
-                      "flex items-center gap-2.5 rounded-xl border p-3 text-sm font-medium",
+                      "flex items-center gap-2.5 rounded-xl border p-3 text-sm font-medium transition-colors",
                       active
-                        ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-300"
-                        : "border-zinc-800 bg-zinc-900/70 text-zinc-200 hover:border-zinc-700"
+                        ? "border-cyan-400/45 bg-cyan-500/15 text-cyan-200"
+                        : "border-slate-800 bg-slate-900/70 text-slate-200 hover:border-slate-700"
                     )}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -177,10 +180,10 @@ export function Nav(): React.JSX.Element {
         </div>
       )}
 
-      {/* Mobile Bottom Dock (5 items + More button -> fits 375px cleanly) */}
+      {/* Mobile Floating Glass Dock */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed inset-x-2 bottom-2 z-40 flex items-center justify-between rounded-2xl border border-white/10 bg-[#121215]/95 px-1.5 py-1.5 backdrop-blur-md md:hidden"
+        className="glass-dock fixed inset-x-2.5 bottom-2.5 z-40 flex items-center justify-between rounded-2xl px-1.5 py-1.5 md:hidden"
       >
         {primaryMobileItems.map((item) => {
           const active = isCurrent(item.href);
@@ -192,8 +195,8 @@ export function Nav(): React.JSX.Element {
               className={clsx(
                 "flex min-w-0 flex-1 flex-col items-center justify-center rounded-xl py-1.5 text-center transition-colors",
                 active
-                  ? "bg-white/10 text-emerald-400"
-                  : "text-zinc-400 hover:text-zinc-200"
+                  ? "bg-cyan-500/15 text-cyan-300"
+                  : "text-slate-300 hover:text-slate-100"
               )}
             >
               <Icon className="h-4 w-4 shrink-0" />
@@ -211,8 +214,8 @@ export function Nav(): React.JSX.Element {
           className={clsx(
             "flex min-w-0 flex-1 flex-col items-center justify-center rounded-xl py-1.5 text-center transition-colors",
             drawerOpen
-              ? "bg-white/10 text-emerald-400"
-              : "text-zinc-400 hover:text-zinc-200"
+              ? "bg-cyan-500/15 text-cyan-300"
+              : "text-slate-300 hover:text-slate-100"
           )}
         >
           <Menu className="h-4 w-4 shrink-0" />

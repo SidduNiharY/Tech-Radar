@@ -63,6 +63,9 @@ class TurnReply(BaseModel):
     slow: bool = False
     practice: PracticeMode | None = None
     brief: SessionBrief | None = None
+    transcript: str | None = None
+    audio_b64: str | None = None
+    audio_mime: str | None = None
     # The book of a slow `ask` (for the `jarvis_slow` job); never stored or sent.
     doc_id: int | None = Field(default=None, exclude=True)
 

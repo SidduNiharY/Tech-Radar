@@ -118,6 +118,7 @@ from techradar.worker.names import (
     JARVIS_REMEMBER,
     JARVIS_SLOW,
     JARVIS_TURN,
+    JARVIS_VOICE_TURN,
     MAKE_CHAPTER_CARDS,
     MISTAKES_PAGE,
     NIGHT_QUEUE,
@@ -1453,6 +1454,36 @@ async def jarvis_turn(turn_id: int) -> None:
     )
     async with make_session_factory("app", settings)() as session:
         reply = await run_turn(session, turn_id, deps, datetime.now(UTC))
+        await session.commit()
+    if reply.slow:
+        await jarvis_slow.defer_async(turn_id=turn_id, doc_id=reply.doc_id)
+        await jarvis_deliver.configure(schedule_in={"seconds": DELIVER_AFTER_S}).defer_async(
+            turn_id=turn_id
+        )
+
+
+@app.task(queue=VOICE_QUEUE, name=JARVIS_VOICE_TURN)
+async def jarvis_voice_turn(turn_id: int, audio_b64: str, want_tts: bool = True) -> None:
+    """100% local voice turn: FasterWhisper STT -> Jarvis turn -> optional Kokoro TTS."""
+    from techradar.voice.jarvis_voice import process_voice_turn
+
+    settings = _get_settings()
+    deps = TurnDeps(
+        completer=_completer(),
+        answer=_jarvis_answerer(Role.WORKER, JARVIS_FAST_ANSWER_S),
+        vault_root=settings.data_dir / "vault",
+    )
+    model_root = settings.data_dir / "voice" / "models"
+    async with make_session_factory("app", settings)() as session:
+        reply = await process_voice_turn(
+            session,
+            turn_id,
+            audio_b64,
+            deps,
+            model_root,
+            datetime.now(UTC),
+            want_tts=want_tts,
+        )
         await session.commit()
     if reply.slow:
         await jarvis_slow.defer_async(turn_id=turn_id, doc_id=reply.doc_id)

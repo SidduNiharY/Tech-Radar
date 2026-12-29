@@ -34,6 +34,7 @@ JARVIS_CALLS = [
     ("POST", "/v1/jarvis/sessions", {"device": "mac"}),
     ("POST", "/v1/jarvis/sessions/1/end", None),
     ("POST", "/v1/jarvis/turn", {"session_id": 1, "transcript": "status"}),
+    ("POST", "/v1/jarvis/voice-turn", {"session_id": 1, "audio_b64": "T2dnUwAAAAAAAAAAAAAAAQ=="}),
     ("POST", "/v1/jarvis/slow/1", {"session_id": 1}),
     ("POST", "/v1/jarvis/tts-ended", {"session_id": 1, "ticket_id": 1}),
     ("POST", "/v1/jarvis/confirm", {"session_id": 1, "ticket_token": "a" * 32, "utterance": "yes"}),
