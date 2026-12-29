@@ -60,6 +60,49 @@ def _wav_to_ogg(wav_path: Path, ogg_path: Path, *, timeout_s: int = FFMPEG_TIMEO
     )
 
 
+def _patch_phonemizer_for_noexec_tmp() -> None:
+    """Allow Kokoro's phonemizer to load read-only libespeak-ng.so when /tmp is noexec.
+
+    Hardened containers mount /tmp with noexec, so phonemizer's default copy-to-tmp
+    trick fails dlopen with 'failed to map segment from shared object'. Loading the
+    immutable image-baked shared library directly avoids copying executable code to /tmp.
+    """
+    try:
+        import ctypes
+        import tempfile
+
+        from phonemizer.backend.espeak import api as espeak_api  # type: ignore[import-not-found]
+    except Exception:
+        return
+
+    if getattr(espeak_api.EspeakAPI, "_tr_noexec_patched", False):
+        return
+
+    def _safe_init(self: Any, library: Any, data_path: Any) -> None:
+        self._library = None
+        self._tempdir = tempfile.mkdtemp()
+        try:
+            lib = ctypes.cdll.LoadLibrary(str(library))
+            self._library = lib
+            version = self._version()
+            if version < (1, 48):
+                raise RuntimeError(f"espeak-{'.'.join(str(v) for v in version)} < 1.48")
+            if data_path is not None:
+                data_path = self._data_path_argument(data_path, version, self._tempdir)
+            if self._library.espeak_Initialize(0x02, 0, data_path, 0) <= 0:
+                raise RuntimeError("failed to initialize espeak shared library")
+        except BaseException:
+            import shutil
+
+            if self._library is not None:
+                self._unload(self._library)
+            shutil.rmtree(self._tempdir, ignore_errors=True)
+            raise
+
+    espeak_api.EspeakAPI.__init__ = _safe_init
+    espeak_api.EspeakAPI._tr_noexec_patched = True
+
+
 class KokoroOnnxSpeaker(Speaker):
     """Local text-to-speech engine using Kokoro ONNX model weights."""
 
@@ -101,6 +144,7 @@ class KokoroOnnxSpeaker(Speaker):
         if self._kokoro_factory is not None:
             self._kokoro = self._kokoro_factory(str(self.model_path), str(self.voices_path))
             return self._kokoro
+        _patch_phonemizer_for_noexec_tmp()
         import kokoro_onnx  # type: ignore[import-not-found]
 
         self._kokoro = kokoro_onnx.Kokoro(str(self.model_path), str(self.voices_path))
