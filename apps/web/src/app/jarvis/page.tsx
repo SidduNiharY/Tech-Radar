@@ -6,17 +6,17 @@ import {
   CheckCircle2,
   Clock,
   Mic,
-  MicOff,
+  PhoneOff,
   Play,
+  Radio,
   RefreshCw,
   RotateCcw,
   Send,
   ShieldCheck,
   Square,
   Terminal,
-  Volume2,
 } from "lucide-react";
-import { apiFetch, BffClientError } from "@/lib/api/client";
+import { apiFetch, BffClientError, getTabSessionId } from "@/lib/api/client";
 import {
   normalizeTicketResponse,
   type JarvisConfirmOut,
@@ -41,6 +41,7 @@ import {
 import { WakeToggle } from "@/components/jarvis/wake-toggle";
 import { MuteSwitch } from "@/components/jarvis/mute-switch";
 import { Streamdown } from "@/components/ask/streamdown";
+import { InteractiveDiagram } from "@/components/diagrams/interactive-diagram";
 import {
   LivePipelineGraph,
   type PipelineMode,
@@ -61,7 +62,6 @@ interface TranscriptEntry {
   viaVoice?: boolean;
   action?: string | null;
   pendingSlow?: boolean;
-  audioUrl?: string | null;
 }
 
 interface ActiveVoiceTicket {
@@ -71,48 +71,28 @@ interface ActiveVoiceTicket {
   expiresAtMs: number;
 }
 
+interface LiveDataChannelEvent {
+  type:
+    | "bot-started-speaking"
+    | "bot-stopped-speaking"
+    | "user-started-speaking"
+    | "user-stopped-speaking"
+    | "bot-thinking"
+    | "user-transcription"
+    | "bot-transcription"
+    | "live-diagram"
+    | "live-status";
+  text?: string;
+  code?: string;
+  final?: boolean;
+  stt_ready?: boolean;
+  tts_ready?: boolean;
+  model?: string;
+}
+
 const SLOW_POLL_INTERVAL_MS = 2000;
 const SLOW_POLL_MAX_MS = 60_000;
-const MAX_RECORDING_MS = 45_000;
-const MAX_AUDIO_BYTES = 512 * 1024;
-
-function chooseRecorderMime(): string {
-  if (typeof MediaRecorder === "undefined") return "";
-  const candidates = [
-    "audio/ogg;codecs=opus",
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/mp4",
-  ];
-  for (const mime of candidates) {
-    if (MediaRecorder.isTypeSupported(mime)) return mime;
-  }
-  return "";
-}
-
-async function blobToBase64(blob: Blob): Promise<string> {
-  const buf = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-function base64ToAudioUrl(b64: string, mime = "audio/ogg"): string | null {
-  try {
-    const raw = atob(b64);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-      bytes[i] = raw.charCodeAt(i);
-    }
-    return URL.createObjectURL(new Blob([bytes], { type: mime }));
-  } catch {
-    return null;
-  }
-}
+const OFFER_TIMEOUT_MS = 10_000;
 
 export default function JarvisPage(): React.JSX.Element {
   const [device, setDevice] = useState<JarvisDevice>("mac");
@@ -125,14 +105,18 @@ export default function JarvisPage(): React.JSX.Element {
   const [wakeFallbackNote, setWakeFallbackNote] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
 
-  // 100% local voice recording state (zero cloud speech APIs)
-  const [recording, setRecording] = useState(false);
-  const [recordingSec, setRecordingSec] = useState(0);
-  const [micLevel, setMicLevel] = useState(0);
+  // Real-time Gemini-Live WebRTC state (100% local on TUF via voice-live)
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [liveConnecting, setLiveConnecting] = useState(false);
+  const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
+  const [liveAudioLevel, setLiveAudioLevel] = useState(0);
+  const [liveModelBadge, setLiveModelBadge] = useState<string | null>(null);
+  const [liveDiagramCode, setLiveDiagramCode] = useState<string | null>(null);
+
   const [pipelineMode, setPipelineMode] = useState<PipelineMode>("jarvis-voice");
   const [pipelineStage, setPipelineStage] = useState<PipelineStageKey>("idle");
   const [pipelineMessage, setPipelineMessage] = useState<string>(
-    "Tap the Orb or Speak button to record 100% locally on your tailnet"
+    "Tap Go Live (or click the Orb) for continuous hands-free voice conversation"
   );
 
   const [transcriptInput, setTranscriptInput] = useState("");
@@ -155,16 +139,16 @@ export default function JarvisPage(): React.JSX.Element {
 
   const detectorRef = useRef<OfflineWakeWordEngine | null>(null);
   const slowPollTimerRef = useRef<number | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordStreamRef = useRef<MediaStream | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
-  const recordTimerRef = useRef<number | null>(null);
+
+  // WebRTC live session refs
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const dcRef = useRef<RTCDataChannel | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const remoteAnalyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
-  const cancelRecordingRef = useRef(false);
-  const replyAudioRef = useRef<HTMLAudioElement | null>(null);
-  const blobUrlsRef = useRef<string[]>([]);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const loadWrites = useCallback(async () => {
     try {
@@ -183,30 +167,64 @@ export default function JarvisPage(): React.JSX.Element {
     void loadWrites();
   }, [loadWrites]);
 
-  const cleanupRecordingHardware = useCallback(() => {
-    if (rafRef.current !== null && typeof window !== "undefined") {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (recordTimerRef.current !== null && typeof window !== "undefined") {
-      window.clearInterval(recordTimerRef.current);
-      recordTimerRef.current = null;
-    }
-    if (recordStreamRef.current) {
-      for (const track of recordStreamRef.current.getTracks()) {
-        track.stop();
+  const stopLiveVoice = useCallback(
+    (notifyServer = true) => {
+      if (rafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
       }
-      recordStreamRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => undefined);
-      audioCtxRef.current = null;
-    }
-    analyserRef.current = null;
-    setMicLevel(0);
-    setRecording(false);
-    setRecordingSec(0);
-  }, []);
+      if (notifyServer && liveSessionId) {
+        const sidToClose = liveSessionId;
+        void fetch(`/voice/api/sessions/${encodeURIComponent(sidToClose)}/end`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-tr-request": "1",
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({ partial: false }),
+        }).catch(() => undefined);
+      }
+      if (dcRef.current) {
+        try {
+          dcRef.current.close();
+        } catch {
+          // Ignore close error
+        }
+        dcRef.current = null;
+      }
+      if (pcRef.current) {
+        pcRef.current.close();
+        pcRef.current = null;
+      }
+      if (localStreamRef.current) {
+        for (const track of localStreamRef.current.getTracks()) {
+          track.stop();
+        }
+        localStreamRef.current = null;
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => undefined);
+        audioCtxRef.current = null;
+      }
+      micAnalyserRef.current = null;
+      remoteAnalyserRef.current = null;
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = null;
+      }
+      setLiveAudioLevel(0);
+      setLiveConnected(false);
+      setLiveConnecting(false);
+      setLiveSessionId(null);
+      setOrbState("idle");
+      setListeningState("off");
+      setPipelineStage("idle");
+      setPipelineMessage(
+        "Live session ended. Tap Go Live anytime to resume hands-free voice."
+      );
+    },
+    [liveSessionId]
+  );
 
   useEffect(() => {
     const engine = new OfflineWakeWordEngine({
@@ -216,18 +234,14 @@ export default function JarvisPage(): React.JSX.Element {
       onWake: () => setOrbState("listening"),
     });
     detectorRef.current = engine;
-    const createdUrls = blobUrlsRef.current;
     return () => {
       engine.stop();
-      cleanupRecordingHardware();
+      stopLiveVoice(false);
       if (slowPollTimerRef.current !== null) {
         window.clearTimeout(slowPollTimerRef.current);
       }
-      for (const u of createdUrls) {
-        URL.revokeObjectURL(u);
-      }
     };
-  }, [cleanupRecordingHardware]);
+  }, [stopLiveVoice]);
 
   // Live countdown for 10s voice confirmation ticket window.
   useEffect(() => {
@@ -259,30 +273,279 @@ export default function JarvisPage(): React.JSX.Element {
     }
   };
 
-  const playLocalAudio = useCallback(
-    (audioUrl: string | null) => {
-      if (!audioUrl || isMuted || !replyAudioRef.current) return;
-      const el = replyAudioRef.current;
-      el.src = audioUrl;
-      setOrbState("speaking");
-      setPipelineStage("speaking");
-      setPipelineMessage("Speaking local Kokoro voice reply...");
-      el.onended = () => {
-        setOrbState("idle");
-        setPipelineStage("completed");
-        setPipelineMessage("Voice reply complete.");
-      };
-      el.onerror = () => {
-        setOrbState("idle");
-        setPipelineStage("completed");
-      };
-      void el.play().catch(() => {
-        setOrbState("idle");
-        setPipelineStage("completed");
+  const handleLiveEvent = useCallback((evt: LiveDataChannelEvent) => {
+    switch (evt.type) {
+      case "live-status": {
+        if (evt.model) setLiveModelBadge(evt.model);
+        if (evt.stt_ready === false || evt.tts_ready === false) {
+          setStatusMsg(
+            "Connected to Live Voice! Local Whisper/Kokoro weights are still being provisioned—typed messages in this live session still stream in real time."
+          );
+        }
+        break;
+      }
+      case "user-started-speaking":
+        setOrbState("listening");
+        setPipelineMode("jarvis-voice");
+        setPipelineStage("input");
+        setPipelineMessage("Listening to you live (speak naturally—barge-in enabled)...");
+        break;
+      case "user-stopped-speaking":
+        setOrbState("thinking");
+        setPipelineStage("retrieving");
+        setPipelineMessage("Transcribing speech locally with Faster-Whisper...");
+        break;
+      case "bot-thinking":
+        setOrbState("thinking");
+        setPipelineStage("answering");
+        setPipelineMessage("Jarvis is streaming a reply on local RTX 3060...");
+        break;
+      case "bot-started-speaking":
+        setOrbState("speaking");
+        setPipelineStage("speaking");
+        setPipelineMessage("Jarvis is speaking live — start talking anytime to interrupt");
+        break;
+      case "bot-stopped-speaking":
+        setOrbState("listening");
+        setPipelineStage("input");
+        setPipelineMessage("Listening hands-free — talk whenever you're ready");
+        break;
+      case "user-transcription":
+        if (evt.text) {
+          const spokenText = evt.text;
+          setTurns((prev) => [
+            ...prev,
+            {
+              id: `live-me-${Date.now()}-${prev.length}`,
+              role: "me",
+              viaVoice: true,
+              text: spokenText,
+              at: new Date().toLocaleTimeString(),
+            },
+          ]);
+        }
+        break;
+      case "bot-transcription":
+        if (evt.text) {
+          const replyText = evt.text;
+          setTurns((prev) => [
+            ...prev,
+            {
+              id: `live-jarvis-${Date.now()}-${prev.length}`,
+              role: "jarvis",
+              text: replyText,
+              at: new Date().toLocaleTimeString(),
+            },
+          ]);
+        }
+        break;
+      case "live-diagram":
+        if (evt.code) {
+          setLiveDiagramCode(evt.code);
+        }
+        break;
+    }
+  }, []);
+
+  const startLiveVoice = useCallback(async () => {
+    if (isMuted || liveConnected || liveConnecting) return;
+    setError(null);
+    setStatusMsg(null);
+    setLiveConnecting(true);
+    setPipelineMode("jarvis-voice");
+    setPipelineStage("input");
+    setPipelineMessage("Opening local WebRTC live voice stream over Tailscale...");
+
+    try {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        throw new Error("Microphone capture is not supported in this browser.");
+      }
+      if (typeof RTCPeerConnection === "undefined") {
+        throw new Error("WebRTC is not supported in this browser.");
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       });
-    },
-    [isMuted]
-  );
+      localStreamRef.current = stream;
+
+      if (typeof AudioContext !== "undefined") {
+        const ctx = new AudioContext();
+        audioCtxRef.current = ctx;
+        const micSource = ctx.createMediaStreamSource(stream);
+        const micAnalyser = ctx.createAnalyser();
+        micAnalyser.fftSize = 256;
+        micSource.connect(micAnalyser);
+        micAnalyserRef.current = micAnalyser;
+
+        const tick = () => {
+          const m = levelFromAnalyser(micAnalyserRef.current);
+          const r = levelFromAnalyser(remoteAnalyserRef.current);
+          setLiveAudioLevel(Math.max(m, r));
+          rafRef.current = window.requestAnimationFrame(tick);
+        };
+        rafRef.current = window.requestAnimationFrame(tick);
+      }
+
+      // Strictly zero external STUN/TURN servers (direct Tailscale host connection).
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      pcRef.current = pc;
+
+      for (const track of stream.getAudioTracks()) {
+        pc.addTrack(track, stream);
+      }
+
+      const attachChannel = (channel: RTCDataChannel) => {
+        dcRef.current = channel;
+        channel.onmessage = (msg) => {
+          if (typeof msg.data !== "string") return;
+          try {
+            const parsed = JSON.parse(msg.data) as LiveDataChannelEvent;
+            if (parsed && typeof parsed.type === "string") {
+              handleLiveEvent(parsed);
+            }
+          } catch {
+            // Ignore malformed messages
+          }
+        };
+      };
+
+      const dc = pc.createDataChannel("pipecat");
+      attachChannel(dc);
+      pc.ondatachannel = (ev) => attachChannel(ev.channel);
+
+      pc.ontrack = (ev) => {
+        const [remoteStream] = ev.streams;
+        if (!remoteStream) return;
+        if (remoteAudioRef.current) {
+          remoteAudioRef.current.srcObject = remoteStream;
+          remoteAudioRef.current.muted = isMuted;
+          void remoteAudioRef.current.play().catch(() => undefined);
+        }
+        if (audioCtxRef.current) {
+          const remoteSrc =
+            audioCtxRef.current.createMediaStreamSource(remoteStream);
+          const remoteAnalyser = audioCtxRef.current.createAnalyser();
+          remoteAnalyser.fftSize = 256;
+          remoteSrc.connect(remoteAnalyser);
+          remoteAnalyserRef.current = remoteAnalyser;
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (
+          pc.connectionState === "failed" ||
+          pc.connectionState === "closed"
+        ) {
+          stopLiveVoice(false);
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      // Brief wait for local host ICE candidates before posting SDP offer
+      if (pc.iceGatheringState !== "complete") {
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            pc.removeEventListener("icegatheringstatechange", onChange);
+            window.clearTimeout(timer);
+            resolve();
+          };
+          const onChange = () => {
+            if (pc.iceGatheringState === "complete") done();
+          };
+          const timer = window.setTimeout(done, 1500);
+          pc.addEventListener("icegatheringstatechange", onChange);
+        });
+      }
+
+      const abortController = new AbortController();
+      const timeoutId = window.setTimeout(
+        () => abortController.abort(),
+        OFFER_TIMEOUT_MS
+      );
+
+      let response: Response;
+      try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          "x-tr-request": "1",
+        };
+        const tabSession = getTabSessionId();
+        if (tabSession) headers["x-tr-session"] = tabSession;
+
+        response = await fetch("/voice/api/offer", {
+          method: "POST",
+          headers,
+          credentials: "same-origin",
+          signal: abortController.signal,
+          body: JSON.stringify({
+            sdp: pc.localDescription?.sdp ?? offer.sdp,
+            type: pc.localDescription?.type ?? offer.type,
+            jarvis: true,
+            brief: {
+              mode: "conversation",
+              questions: [],
+              facts: [],
+              stories: [],
+              passage: null,
+            },
+          }),
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+
+      if (response.status === 409) {
+        throw new Error("Jarvis live voice is already active on another device.");
+      }
+      if (!response.ok) {
+        throw new Error(
+          `Live voice signalling unavailable (${response.status}). Make sure voice-live is running and Tailscale Serve maps /voice/api.`
+        );
+      }
+
+      const answer = (await response.json()) as RTCSessionDescriptionInit & {
+        session_id?: string;
+      };
+      if (!answer?.sdp || !answer?.type) {
+        throw new Error("Voice server returned an invalid WebRTC SDP answer.");
+      }
+
+      await pc.setRemoteDescription(answer);
+      setLiveSessionId(answer.session_id ?? null);
+      setLiveConnected(true);
+      setLiveConnecting(false);
+      setOrbState("listening");
+      setListeningState("stream");
+      setPipelineStage("input");
+      setPipelineMessage(
+        "Live! Talk naturally—Jarvis detects when you pause and supports instant barge-in."
+      );
+      setStatusMsg(
+        "Connected to Live Voice over Tailscale WebRTC. Start speaking anytime!"
+      );
+    } catch (err) {
+      stopLiveVoice(false);
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      setPipelineStage("error");
+      setError(
+        isAbort
+          ? "The server is off or in Windows right now, so Jarvis Live isn't available."
+          : err instanceof Error
+            ? err.message
+            : "Failed to connect live voice session."
+      );
+    }
+  }, [handleLiveEvent, isMuted, liveConnected, liveConnecting, stopLiveVoice]);
 
   const handleWakeToggle = useCallback(
     async (nextEnabled: boolean) => {
@@ -318,19 +581,21 @@ export default function JarvisPage(): React.JSX.Element {
   const handleMuteToggle = () => {
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
+    if (localStreamRef.current) {
+      for (const track of localStreamRef.current.getAudioTracks()) {
+        track.enabled = !nextMuted;
+      }
+    }
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = nextMuted;
+    }
     if (nextMuted) {
       detectorRef.current?.stop();
-      if (recording) {
-        cancelRecordingRef.current = true;
-        recorderRef.current?.stop();
-        cleanupRecordingHardware();
+      if (!liveConnected) {
+        setListeningState("off");
+        setOrbState("idle");
       }
-      if (replyAudioRef.current) {
-        replyAudioRef.current.pause();
-      }
-      setListeningState("off");
-      setOrbState("idle");
-    } else if (wakeEnabled) {
+    } else if (wakeEnabled && !liveConnected) {
       void handleWakeToggle(true);
     }
   };
@@ -370,11 +635,6 @@ export default function JarvisPage(): React.JSX.Element {
   const endSession = async () => {
     if (!sessionId) return;
     stopSlowPoll();
-    if (recording) {
-      cancelRecordingRef.current = true;
-      recorderRef.current?.stop();
-      cleanupRecordingHardware();
-    }
     setError(null);
     try {
       await apiFetch(`/api/jarvis/sessions/${sessionId}/end`, {
@@ -383,8 +643,10 @@ export default function JarvisPage(): React.JSX.Element {
       setStatusMsg(`Session #${sessionId} ended.`);
       setSessionId(null);
       setVoiceTicket(null);
-      setOrbState("idle");
-      setPipelineStage("idle");
+      if (!liveConnected) {
+        setOrbState("idle");
+        setPipelineStage("idle");
+      }
     } catch (err) {
       setError(
         err instanceof BffClientError
@@ -443,12 +705,11 @@ export default function JarvisPage(): React.JSX.Element {
   );
 
   const pollSlowReply = useCallback(
-    (sid: number, turnId: number, deadlineMs: number, placeholderUserId?: string) => {
+    (sid: number, turnId: number, deadlineMs: number) => {
       const tick = async () => {
         if (Date.now() > deadlineMs) {
           setOrbState("idle");
           setPipelineStage("error");
-          setPipelineMessage("Timed out after 60s (delivered to Telegram if completed).");
           setStatusMsg("Slow turn timed out after 60s (delivered to Telegram if completed).");
           return;
         }
@@ -461,38 +722,19 @@ export default function JarvisPage(): React.JSX.Element {
             }
           );
           if (reply && reply.say) {
-            const audioUrl = reply.audio_b64
-              ? base64ToAudioUrl(reply.audio_b64, reply.audio_mime ?? "audio/ogg")
-              : null;
-            if (audioUrl) blobUrlsRef.current.push(audioUrl);
-
-            setTurns((prev) => {
-              const updated = placeholderUserId && reply.transcript
-                ? prev.map((t) =>
-                    t.id === placeholderUserId
-                      ? { ...t, text: reply.transcript as string }
-                      : t
-                  )
-                : prev;
-              return [
-                ...updated,
-                {
-                  id: `jarvis-slow-${turnId}`,
-                  role: "jarvis",
-                  text: reply.say,
-                  at: new Date().toLocaleTimeString(),
-                  action: reply.action,
-                  audioUrl,
-                },
-              ];
-            });
-            if (audioUrl && !isMuted) {
-              playLocalAudio(audioUrl);
-            } else {
-              setOrbState("idle");
-              setPipelineStage("completed");
-              setPipelineMessage("Jarvis reply received.");
-            }
+            setTurns((prev) => [
+              ...prev,
+              {
+                id: `jarvis-slow-${turnId}`,
+                role: "jarvis",
+                text: reply.say,
+                at: new Date().toLocaleTimeString(),
+                action: reply.action,
+              },
+            ]);
+            setOrbState("idle");
+            setPipelineStage("completed");
+            setPipelineMessage("Jarvis reply received.");
             await handleReplyTicket(sid, reply);
             void loadWrites();
             return;
@@ -517,249 +759,32 @@ export default function JarvisPage(): React.JSX.Element {
         SLOW_POLL_INTERVAL_MS
       );
     },
-    [handleReplyTicket, isMuted, loadWrites, playLocalAudio]
+    [handleReplyTicket, loadWrites]
   );
-
-  const sendVoiceBlob = useCallback(
-    async (blob: Blob) => {
-      if (blob.size < 16) {
-        setStatusMsg("Recording was too short—tap the Orb and speak for a second or two.");
-        setOrbState("idle");
-        setPipelineStage("idle");
-        return;
-      }
-      if (blob.size > MAX_AUDIO_BYTES) {
-        setError("Voice clip exceeded 512 KB limit—please keep clips under 45 seconds.");
-        setOrbState("idle");
-        setPipelineStage("error");
-        return;
-      }
-
-      setBusy(true);
-      setError(null);
-      setStatusMsg(null);
-      setPipelineMode("jarvis-voice");
-      setPipelineStage("retrieving");
-      setPipelineMessage("Transcribing locally on TUF via Faster-Whisper...");
-      setOrbState("thinking");
-
-      let sid = sessionId;
-      if (!sid) {
-        sid = await startSession();
-        if (!sid) {
-          setBusy(false);
-          setOrbState("idle");
-          setPipelineStage("error");
-          return;
-        }
-      }
-
-      const userTurnUiId = `me-voice-${Date.now()}`;
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: userTurnUiId,
-          role: "me",
-          viaVoice: true,
-          text: `Voice clip (${Math.max(1, Math.round(blob.size / 1024))} KB) — transcribing locally...`,
-          at: new Date().toLocaleTimeString(),
-        },
-      ]);
-
-      try {
-        const audioB64 = await blobToBase64(blob);
-        setPipelineStage("reranking");
-        setPipelineMessage("Routing voice command & running local LLM...");
-
-        const reply = await apiFetch<JarvisTurnReply>("/api/jarvis/voice-turn", {
-          method: "POST",
-          body: {
-            session_id: sid,
-            audio_b64: audioB64,
-            want_tts: !isMuted,
-          },
-        });
-
-        const audioUrl = reply.audio_b64
-          ? base64ToAudioUrl(reply.audio_b64, reply.audio_mime ?? "audio/ogg")
-          : null;
-        if (audioUrl) blobUrlsRef.current.push(audioUrl);
-
-        setTurns((prev) => {
-          const updated = prev.map((t) =>
-            t.id === userTurnUiId
-              ? {
-                  ...t,
-                  text: reply.transcript
-                    ? reply.transcript
-                    : "Voice clip sent (local STT)",
-                }
-              : t
-          );
-          return [
-            ...updated,
-            {
-              id: `jarvis-voice-${reply.turn_id}-${Date.now()}`,
-              role: "jarvis",
-              text: reply.say,
-              at: new Date().toLocaleTimeString(),
-              action: reply.action,
-              pendingSlow: Boolean(reply.slow),
-              audioUrl,
-            },
-          ];
-        });
-
-        if (reply.slow) {
-          setPipelineStage("answering");
-          setPipelineMessage("Local GPU still thinking (polling up to 60s)...");
-          setStatusMsg("Waiting for local voice response (polling up to 60s)...");
-          pollSlowReply(sid, reply.turn_id, Date.now() + SLOW_POLL_MAX_MS, userTurnUiId);
-        } else if (audioUrl && !isMuted) {
-          playLocalAudio(audioUrl);
-          await handleReplyTicket(sid, reply);
-          void loadWrites();
-        } else {
-          setOrbState("idle");
-          setPipelineStage("completed");
-          setPipelineMessage("Local voice turn complete.");
-          await handleReplyTicket(sid, reply);
-          void loadWrites();
-        }
-      } catch (err) {
-        setOrbState("idle");
-        setPipelineStage("error");
-        setPipelineMessage("Local voice turn failed.");
-        setError(
-          err instanceof BffClientError
-            ? err.detail
-            : "Failed to send local voice clip to Jarvis."
-        );
-      } finally {
-        setBusy(false);
-      }
-    },
-    [
-      handleReplyTicket,
-      isMuted,
-      loadWrites,
-      playLocalAudio,
-      pollSlowReply,
-      sessionId,
-      startSession,
-    ]
-  );
-
-  const startLocalRecording = useCallback(async () => {
-    if (isMuted || busy || recording) return;
-    setError(null);
-    setStatusMsg(null);
-
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === "undefined"
-    ) {
-      setError(
-        "Browser microphone recording is unavailable here. Use the text composer below."
-      );
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      recordStreamRef.current = stream;
-      recordChunksRef.current = [];
-      cancelRecordingRef.current = false;
-
-      if (typeof AudioContext !== "undefined") {
-        const ctx = new AudioContext();
-        audioCtxRef.current = ctx;
-        const src = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        src.connect(analyser);
-        analyserRef.current = analyser;
-        const tickLevel = () => {
-          setMicLevel(levelFromAnalyser(analyserRef.current));
-          rafRef.current = window.requestAnimationFrame(tickLevel);
-        };
-        rafRef.current = window.requestAnimationFrame(tickLevel);
-      }
-
-      const mimeType = chooseRecorderMime();
-      const recorder = new MediaRecorder(stream, {
-        ...(mimeType ? { mimeType } : {}),
-        audioBitsPerSecond: 24_000,
-      });
-      recorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordChunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const wasCancelled = cancelRecordingRef.current;
-        const chunks = [...recordChunksRef.current];
-        const finalType = recorder.mimeType || mimeType || "audio/webm";
-        cleanupRecordingHardware();
-        if (!wasCancelled && chunks.length > 0) {
-          const blob = new Blob(chunks, { type: finalType });
-          void sendVoiceBlob(blob);
-        } else {
-          setOrbState("idle");
-          setPipelineStage("idle");
-        }
-      };
-
-      recorder.start(250);
-      setRecording(true);
-      setRecordingSec(0);
-      setOrbState("listening");
-      setListeningState("stream");
-      setPipelineMode("jarvis-voice");
-      setPipelineStage("input");
-      setPipelineMessage("Listening locally — click Stop & Send when finished");
-
-      const startedAt = Date.now();
-      recordTimerRef.current = window.setInterval(() => {
-        const sec = Math.floor((Date.now() - startedAt) / 1000);
-        setRecordingSec(sec);
-        if (Date.now() - startedAt >= MAX_RECORDING_MS) {
-          recorder.stop();
-        }
-      }, 250);
-    } catch {
-      cleanupRecordingHardware();
-      setOrbState("idle");
-      setError(
-        "Microphone permission was denied or no microphone was detected."
-      );
-    }
-  }, [busy, cleanupRecordingHardware, isMuted, recording, sendVoiceBlob]);
-
-  const stopLocalRecording = useCallback((cancel = false) => {
-    cancelRecordingRef.current = cancel;
-    if (recorderRef.current && recorderRef.current.state !== "inactive") {
-      recorderRef.current.stop();
-    } else {
-      cleanupRecordingHardware();
-    }
-    setListeningState("off");
-  }, [cleanupRecordingHardware]);
 
   const sendTurn = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = transcriptInput.trim();
     if (!text || busy) return;
+
+    // If Live WebRTC is active, send directly over the DataChannel so Jarvis replies aloud live!
+    if (liveConnected && dcRef.current && dcRef.current.readyState === "open") {
+      setTranscriptInput("");
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `live-text-me-${Date.now()}`,
+          role: "me",
+          text,
+          at: new Date().toLocaleTimeString(),
+        },
+      ]);
+      setOrbState("thinking");
+      setPipelineStage("answering");
+      setPipelineMessage("Jarvis is answering your live message aloud...");
+      dcRef.current.send(JSON.stringify({ type: "user-text", text }));
+      return;
+    }
 
     setBusy(true);
     setError(null);
@@ -903,19 +928,19 @@ export default function JarvisPage(): React.JSX.Element {
   };
 
   const handleOrbClick = () => {
-    if (isMuted || busy) return;
-    if (recording) {
-      stopLocalRecording(false);
-    } else {
-      void startLocalRecording();
+    if (isMuted) return;
+    if (liveConnected) {
+      stopLiveVoice(true);
+    } else if (!liveConnecting) {
+      void startLiveVoice();
     }
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Jarvis"
-        subtitle="100% local voice and text assistant — zero cloud speech APIs, live execution diagrams, and SEC-56 confirmation tickets."
+        title="Jarvis Live"
+        subtitle="Real-time hands-free WebRTC voice conversation with instant barge-in, live captions, interactive diagrams, and 100% local RTX 3060 execution."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link
@@ -923,7 +948,7 @@ export default function JarvisPage(): React.JSX.Element {
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/50"
             >
               <Mic className="h-3.5 w-3.5 text-cyan-300" />
-              Live Coach
+              Practice Modes
             </Link>
             <ListeningLight state={listeningState} />
             <MuteSwitch isMuted={isMuted} onToggleMute={handleMuteToggle} />
@@ -941,7 +966,7 @@ export default function JarvisPage(): React.JSX.Element {
         </div>
       )}
 
-      {/* Midnight Aurora Orb & Local Voice Stage */}
+      {/* Midnight Aurora Real-Time WebRTC Orb Stage */}
       <section className="aurora-hero flex flex-col items-center gap-5 p-6">
         <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-slate-700/60 pb-3.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -959,9 +984,15 @@ export default function JarvisPage(): React.JSX.Element {
               <option value="phone">phone</option>
               <option value="server">server</option>
             </select>
+            {liveConnected && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-xs text-cyan-200">
+                <span className="h-2 w-2 animate-ping rounded-full bg-cyan-300" />
+                Live WebRTC {liveModelBadge ? `· ${liveModelBadge}` : ""}
+              </span>
+            )}
             {sessionId !== null && (
               <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs text-emerald-300">
-                Session #{sessionId}
+                Text Session #{sessionId}
               </span>
             )}
           </div>
@@ -978,16 +1009,16 @@ export default function JarvisPage(): React.JSX.Element {
               <button
                 type="button"
                 onClick={() => void startSession()}
-                className="aurora-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/75 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/45"
               >
-                <Play className="h-3.5 w-3.5" />
+                <Play className="h-3.5 w-3.5 text-emerald-400" />
                 Start Session
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => void endSession()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/45 bg-rose-950/45 px-3.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/45 bg-rose-950/45 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/50"
               >
                 <Square className="h-3.5 w-3.5" />
                 End Session
@@ -998,75 +1029,73 @@ export default function JarvisPage(): React.JSX.Element {
 
         <Orb
           state={orbState}
-          audioLevel={recording ? micLevel : 0}
-          size={112}
-          label={recording ? "Stop recording and send to Jarvis" : "Tap to speak to Jarvis"}
+          audioLevel={liveConnected ? liveAudioLevel : 0}
+          size={124}
+          label={
+            liveConnected
+              ? "End live voice conversation"
+              : "Go Live — start real-time voice conversation with Jarvis"
+          }
           onClick={handleOrbClick}
         />
 
-        {/* Primary Local Voice Talk Controls */}
+        {/* Primary Gemini-Live Style Continuous Voice Controls */}
         <div className="flex flex-col items-center gap-3 text-center">
           <div className="font-mono text-xs uppercase tracking-widest text-cyan-300">
-            {recording
-              ? `Recording locally · ${recordingSec}s / 45s`
-              : `Status: ${orbState}`}
+            {liveConnected
+              ? `Live · ${orbState}`
+              : liveConnecting
+                ? "Connecting WebRTC..."
+                : `Status: ${orbState}`}
           </div>
 
-          {recording && (
+          {liveConnected && (
             <div className="flex h-7 items-end gap-1" aria-hidden="true">
-              {[0.35, 0.65, 1.0, 0.85, 0.55, 0.9, 0.45].map((weight, i) => (
+              {[0.35, 0.7, 1.0, 0.85, 0.6, 0.92, 0.45, 0.75, 0.4].map((w, i) => (
                 <span
                   key={i}
-                  className="w-1.5 rounded-full bg-gradient-to-t from-cyan-400 to-emerald-300 transition-all duration-75"
+                  className="w-1.5 rounded-full bg-gradient-to-t from-cyan-400 via-indigo-400 to-emerald-300 transition-all duration-75"
                   style={{
-                    height: `${Math.max(20, Math.min(100, Math.round((0.15 + micLevel * weight) * 100)))}%`,
+                    height: `${Math.max(18, Math.min(100, Math.round((0.12 + liveAudioLevel * w) * 100)))}%`,
                   }}
                 />
               ))}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            {!recording ? (
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {!liveConnected ? (
               <button
                 type="button"
-                disabled={isMuted || busy}
-                onClick={() => void startLocalRecording()}
-                className="aurora-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs sm:text-sm disabled:opacity-40"
+                disabled={isMuted || liveConnecting}
+                onClick={() => void startLiveVoice()}
+                className="aurora-btn-primary inline-flex items-center gap-2 rounded-2xl px-6 py-3 text-sm disabled:opacity-40"
               >
-                <Mic className="h-4 w-4" />
-                {busy ? "Processing locally..." : "Tap to Speak (100% Local)"}
+                <Radio className="h-4 w-4" />
+                {liveConnecting ? "Connecting Live Voice..." : "Go Live (Real-Time Voice)"}
               </button>
             ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => stopLocalRecording(false)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-semibold text-slate-950 shadow-lg hover:bg-emerald-300 sm:text-sm"
-                >
-                  <Send className="h-4 w-4" />
-                  Stop &amp; Send ({recordingSec}s)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stopLocalRecording(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-600/80 bg-slate-900/80 px-4 py-2.5 text-xs font-medium text-slate-200 hover:border-rose-400/50 hover:text-rose-200"
-                >
-                  <MicOff className="h-4 w-4" />
-                  Cancel
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => stopLiveVoice(true)}
+                className="inline-flex items-center gap-2 rounded-2xl border border-rose-400/50 bg-rose-500/20 px-6 py-3 text-sm font-semibold text-rose-100 shadow-lg hover:bg-rose-500/30"
+              >
+                <PhoneOff className="h-4 w-4" />
+                End Live Call
+              </button>
             )}
           </div>
 
           <p className="max-w-lg text-xs text-slate-300/85">
             {isMuted
-              ? "Microphone and spoken replies are muted."
-              : "Audio stays strictly inside your Tailscale network—transcribed locally on TUF via Faster-Whisper and spoken via Kokoro ONNX."}
+              ? "Microphone and audio output are muted."
+              : liveConnected
+                ? "Hands-free continuous WebRTC stream active over Tailscale. Talk naturally—pause when done, or speak mid-sentence to interrupt Jarvis."
+                : "One tap starts continuous real-time conversation (no clips, no time limit) running 100% locally on your TUF RTX 3060."}
           </p>
         </div>
 
-        <audio ref={replyAudioRef} className="hidden" />
+        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
         {greeting && (
           <div className="w-full rounded-xl border border-indigo-400/35 bg-indigo-950/35 p-4 text-sm text-indigo-100">
@@ -1079,11 +1108,30 @@ export default function JarvisPage(): React.JSX.Element {
         )}
       </section>
 
-      {/* Live Jarvis Pipeline Visualization */}
+      {/* Live Visual Diagram Panel when Jarvis draws an explanation while talking */}
+      {liveDiagramCode && (
+        <section className="aurora-panel p-4">
+          <div className="mb-1 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+              Live Explanation Diagram
+            </span>
+            <button
+              type="button"
+              onClick={() => setLiveDiagramCode(null)}
+              className="font-mono text-[11px] text-slate-400 hover:text-slate-200"
+            >
+              Clear
+            </button>
+          </div>
+          <InteractiveDiagram code={liveDiagramCode} />
+        </section>
+      )}
+
+      {/* Live Execution Pipeline Diagram */}
       <LivePipelineGraph
         mode={pipelineMode}
         stage={pipelineStage}
-        active={recording || busy || orbState === "thinking" || orbState === "speaking"}
+        active={liveConnected || liveConnecting || busy || orbState === "thinking" || orbState === "speaking"}
         statusMessage={pipelineMessage}
         compact
       />
@@ -1133,10 +1181,12 @@ export default function JarvisPage(): React.JSX.Element {
         </div>
       )}
 
-      {/* Text Turn Composer */}
+      {/* Hybrid Text / Live Message Composer */}
       <form onSubmit={sendTurn} className="aurora-panel space-y-3 p-4 sm:p-5">
         <label htmlFor="jarvis-turn" className="block text-xs font-semibold text-slate-300">
-          Or type a command to Jarvis
+          {liveConnected
+            ? "Send a message inside this live call (Jarvis will answer aloud)"
+            : "Or type a command to Jarvis"}
         </label>
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <input
@@ -1144,7 +1194,11 @@ export default function JarvisPage(): React.JSX.Element {
             type="text"
             value={transcriptInput}
             onChange={(e) => setTranscriptInput(e.target.value)}
-            placeholder="Ask Jarvis about today's plan, syllabus, vault notes, or system status..."
+            placeholder={
+              liveConnected
+                ? "Ask Jarvis to draw a diagram or explain something live..."
+                : "Ask Jarvis about today's plan, syllabus, vault notes, or system status..."
+            }
             className="min-w-0 flex-1 rounded-xl border border-slate-700/80 bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/20"
           />
           <button
@@ -1158,16 +1212,16 @@ export default function JarvisPage(): React.JSX.Element {
         </div>
       </form>
 
-      {/* Session Transcript with Diagram-Capable Streamdown */}
+      {/* Live Captions & Transcript with Diagram-Capable Streamdown */}
       <section className="aurora-panel space-y-3.5 p-5">
         <div className="flex items-center gap-2 border-b border-slate-800/80 pb-3 text-xs font-semibold uppercase tracking-wider text-slate-300">
           <Terminal className="h-4 w-4 text-cyan-300" />
-          <span>Session Transcript</span>
+          <span>Live Captions &amp; Transcript</span>
         </div>
 
         {turns.length === 0 ? (
           <p className="text-sm text-slate-400">
-            No turns in this session yet. Tap the Orb to speak locally or type a message above.
+            No turns yet. Tap Go Live above to start a real-time conversation with Jarvis, or type a message below.
           </p>
         ) : (
           <div className="space-y-3">
@@ -1185,19 +1239,7 @@ export default function JarvisPage(): React.JSX.Element {
                     {turn.viaVoice && <Mic className="h-3 w-3 text-cyan-300" />}
                     {turn.role === "me" ? "You" : "Jarvis"}
                   </span>
-                  <div className="flex items-center gap-2">
-                    {turn.audioUrl && (
-                      <button
-                        type="button"
-                        onClick={() => playLocalAudio(turn.audioUrl ?? null)}
-                        className="inline-flex items-center gap-1 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/25"
-                      >
-                        <Volume2 className="h-3 w-3" />
-                        Play Voice
-                      </button>
-                    )}
-                    <span>{turn.at}</span>
-                  </div>
+                  <span>{turn.at}</span>
                 </div>
                 {turn.role === "jarvis" ? (
                   <Streamdown content={turn.text} />

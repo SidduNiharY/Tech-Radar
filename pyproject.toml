@@ -76,6 +76,7 @@ voice = [
 ]
 voice-live = [
     "pipecat-ai",
+    "aiortc",
     "faster-whisper",
     "kokoro-onnx",
     "onnxruntime",

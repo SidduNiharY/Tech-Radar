@@ -101,35 +101,46 @@ PeerFactory = Callable[[OfferRequest, SessionWriter, str], Awaitable[WebRTCPeer]
 
 
 async def _default_smallwebrtc_peer(
-    _offer: OfferRequest, _writer: SessionWriter, _system_prompt: str
+    offer: OfferRequest,
+    writer: SessionWriter,
+    system_prompt: str,
+    *,
+    ollama_base_url: str = DEFAULT_LOOPBACK_OLLAMA,
+    llm_model: str = "gemma4:e2b-it-qat",
+    echo_filter: EchoFilter | None = None,
 ) -> WebRTCPeer:
-    """Lazy-load Pipecat SmallWebRTCConnection only when serving real WebRTC traffic."""
-    try:
-        from pipecat.transports.smallwebrtc.connection import (  # type: ignore[import-not-found]
-            SmallWebRTCConnection,
-        )
-    except ImportError as exc:
-        raise PipelineUnavailableError(
-            "Pipecat SmallWebRTC transport is unavailable (install aiortc/pipecat-ai[webrtc])"
-        ) from exc
-    return SmallWebRTCConnection()  # type: ignore[no-any-return]
+    """Lazy-load local real-time WebRTC peer (`aiortc`) only when serving real traffic."""
+    from pathlib import Path
+
+    from techradar.voice_live.webrtc_peer import LiveWebRTCPeer
+
+    model_root = Path(writer.base_dir) / "models"
+    return LiveWebRTCPeer(
+        offer=offer,
+        writer=writer,
+        system_prompt=system_prompt,
+        ollama_base_url=ollama_base_url,
+        llm_model=llm_model,
+        model_root=model_root,
+        echo_filter=echo_filter,
+    )
 
 
 class PipecatVoicePipeline:
-    """Protocol-backed Pipecat WebRTC session manager with offline testability."""
+    """Protocol-backed real-time WebRTC session manager with offline testability."""
 
     def __init__(
         self,
         *,
         ollama_base_url: str = DEFAULT_LOOPBACK_OLLAMA,
-        llm_model: str = "qwen3.5:4b",
+        llm_model: str = "gemma4:e2b-it-qat",
         echo_filter: EchoFilter | None = None,
         peer_factory: PeerFactory | None = None,
     ) -> None:
         self.ollama_base_url = validate_loopback_ollama_url(ollama_base_url)
         self.llm_model = llm_model
         self.echo_filter = echo_filter if echo_filter is not None else EchoFilter()
-        self._peer_factory = peer_factory or _default_smallwebrtc_peer
+        self._peer_factory = peer_factory
         self._sessions: dict[str, _ActiveSession] = {}
 
     @property
@@ -142,8 +153,18 @@ class PipecatVoicePipeline:
             "offer_received",
             {"mode": offer.brief.mode, "jarvis": offer.jarvis},
         )
-        maybe_peer = self._peer_factory(offer, writer, system_prompt)
-        peer = await maybe_peer if hasattr(maybe_peer, "__await__") else maybe_peer
+        if self._peer_factory is not None:
+            maybe_peer = self._peer_factory(offer, writer, system_prompt)
+            peer = await maybe_peer if hasattr(maybe_peer, "__await__") else maybe_peer
+        else:
+            peer = await _default_smallwebrtc_peer(
+                offer,
+                writer,
+                system_prompt,
+                ollama_base_url=self.ollama_base_url,
+                llm_model=self.llm_model,
+                echo_filter=self.echo_filter,
+            )
         try:
             await peer.initialize(sdp=offer.sdp, type=offer.type)
             raw_answer = peer.get_answer()

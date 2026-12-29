@@ -27,7 +27,10 @@ from techradar.db.models import AuditEvent, ModelChange, ModelRegistry, ModelTes
 from techradar.feedback.regression import regression_refusal
 from techradar.llm.roles import Role, RoleConfigError, RoleModel, load_roles
 
-DEFAULT_ROLES_PATH = Path("infra/models/roles.yaml")
+_CONTAINER_ROLES_PATH = Path("/infra/models/roles.yaml")
+DEFAULT_ROLES_PATH = (
+    _CONTAINER_ROLES_PATH if _CONTAINER_ROLES_PATH.is_file() else Path("infra/models/roles.yaml")
+)
 NOTIFY_CHANNEL = "model_changed"
 PULL_FIRST = "Pull it first (make pull-approved)"
 # Roles whose candidates must pass the regression cases (Phase 11 Task 8): the ones that answer.

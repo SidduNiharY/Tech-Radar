@@ -94,6 +94,24 @@ def token_ok(headers: Mapping[str, str], expected_token: str | None) -> bool:
     return _const_eq(given, expected_token)
 
 
+def same_origin_tailscale_browser_ok(
+    headers: Mapping[str, str],
+    public_origin: str | None,
+) -> bool:
+    """Return True iff request is a verified same-origin Tailscale Serve browser POST (SEC-54)."""
+    if not public_origin:
+        return False
+    parsed = urlsplit(public_origin.strip())
+    if parsed.scheme != "https" or not parsed.netloc:
+        return False
+    expected_origin = f"https://{parsed.netloc}".lower()
+    expected_host = parsed.netloc.lower()
+    given_host = (_get_header_ci(headers, "Host") or "").strip().lower()
+    given_origin = (_get_header_ci(headers, "Origin") or "").strip().rstrip("/").lower()
+    tr_req = (_get_header_ci(headers, "X-TR-Request") or "").strip()
+    return given_host == expected_host and given_origin == expected_origin and tr_req == "1"
+
+
 def load_voice_live_token(secrets_dir: Path) -> str | None:
     """Load `voice_live_token` from `secrets_dir` if provisioned; fail closed on bad perms."""
     path = Path(secrets_dir) / "voice_live_token"
@@ -113,5 +131,6 @@ __all__ = [
     "host_ok",
     "load_voice_live_token",
     "owner_ok",
+    "same_origin_tailscale_browser_ok",
     "token_ok",
 ]

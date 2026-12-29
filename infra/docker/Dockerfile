@@ -38,19 +38,26 @@ ENV UV_CACHE_DIR=/tmp/uv-cache \
     UV_COMPILE_BYTECODE=1 \
     UV_HTTP_TIMEOUT=600
 COPY --chown=1000:1000 pyproject.toml uv.lock README.md ./
-COPY --chown=1000:1000 src/ ./src/
 
 FROM build AS migrate-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --offline
 
 FROM build AS bot-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra bot
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra bot --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra bot --offline
 
 FROM build AS fetcher-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra fetcher
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra fetcher --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra fetcher --offline
 
 FROM build AS parser-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra parser
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra parser --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra parser --offline
 
 # Docling's offline models (owner approval 2026-11-13, SEC-23): fetched once at
 # build, then pinned by content against infra/models/docling_models.sha256;
@@ -62,19 +69,29 @@ RUN HF_HOME=/tmp/hf python /tmp/models-src/fetch_docling_models.py \
     && rm -rf /tmp/hf
 
 FROM build AS worker-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag --offline
 
 FROM build AS api-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra api
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra api --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra api --offline
 
 FROM build AS voice-worker-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag --extra voice
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag --extra voice --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra worker --extra rag --extra voice --offline
 
 FROM build AS voice-live-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra voice-live
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra voice-live --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra voice-live --offline
 
 FROM build AS gpu-stats-build
-RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra gpu-stats
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra gpu-stats --no-install-project
+COPY --chown=1000:1000 src/ ./src/
+RUN --mount=type=cache,target=/tmp/uv-cache,uid=1000,gid=1000 uv sync --frozen --no-dev --extra gpu-stats --offline
 
 FROM runtime AS migrate
 COPY --from=migrate-build /app /app
