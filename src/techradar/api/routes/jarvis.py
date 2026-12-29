@@ -55,7 +55,8 @@ from techradar.jarvis.tools import (
 )
 from techradar.jarvis.turn import THINKING, TurnReply, existing_reply
 from techradar.tickets import TTL_S, Ticket, create_ticket, open_window, token_for
-from techradar.worker.names import JARVIS_TURN
+from techradar.voice.jarvis_voice import MAX_VOICE_TURN_B64_CHARS, decode_audio_b64
+from techradar.worker.names import JARVIS_TURN, JARVIS_VOICE_TURN
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,16 @@ class SessionOut(_Out):
 class TurnIn(_In):
     session_id: SessionNo
     transcript: Annotated[str, Field(min_length=1, max_length=MAX_TRANSCRIPT)]
+
+
+class VoiceTurnIn(BaseModel):
+    """Owner-recorded browser audio clip for 100% local Whisper STT + Jarvis turn."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: SessionNo
+    audio_b64: Annotated[str, Field(min_length=16, max_length=MAX_VOICE_TURN_B64_CHARS)]
+    want_tts: bool = True
 
 
 class SessionRef(_In):
@@ -222,6 +233,53 @@ async def turn(
             await session.rollback()
             return await _with_token(session, sid, reply)
         await session.rollback()  # a fresh snapshot for the next look
+        if asyncio.get_running_loop().time() >= deadline:
+            return TurnReply(turn_id=turn_id, say=THINKING, slow=True)
+        await asyncio.sleep(POLL_S)
+
+
+@router.post("/voice-turn", response_model=TurnReply, response_model_exclude_none=False)
+async def voice_turn(
+    body: VoiceTurnIn, session: AppSession, now: Now, defer: DeferJob, wait_s: TurnWait
+) -> TurnReply:
+    """Accept a local browser audio clip, validate container magic bytes, and queue local STT."""
+    js = await _live_session(session, body.session_id)
+    count = (
+        await session.execute(
+            select(func.count()).select_from(JarvisTurn).where(JarvisTurn.session_id == js.id)
+        )
+    ).scalar_one()
+    if count >= MAX_TURNS_PER_SESSION:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many turns")
+    try:
+        decode_audio_b64(body.audio_b64)
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Unsupported or oversized audio clip"
+        ) from None
+    sid = js.id
+    mine = JarvisTurn(session_id=sid, role="me", text="[voice clip]", created_at=now)
+    session.add(mine)
+    await session.flush()
+    turn_id = mine.id
+    await session.commit()
+    try:
+        await defer(
+            JARVIS_VOICE_TURN,
+            {"turn_id": turn_id, "audio_b64": body.audio_b64, "want_tts": body.want_tts},
+        )
+    except Exception:
+        logger.error("jarvis voice turn %d could not be queued", turn_id)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Service unavailable") from None
+
+    deadline = asyncio.get_running_loop().time() + wait_s
+    while True:
+        row = await existing_reply(session, turn_id)
+        if row is not None and isinstance(row.reply, dict):
+            reply = TurnReply.model_validate(row.reply)
+            await session.rollback()
+            return await _with_token(session, sid, reply)
+        await session.rollback()
         if asyncio.get_running_loop().time() >= deadline:
             return TurnReply(turn_id=turn_id, say=THINKING, slow=True)
         await asyncio.sleep(POLL_S)

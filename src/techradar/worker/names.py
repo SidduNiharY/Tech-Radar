@@ -46,6 +46,7 @@ CLEANUP_VOICE = "cleanup_voice_job"
 # Served by the main worker (`--queues=...,jarvis`): no separate jarvis container.
 JARVIS_QUEUE = "jarvis"
 JARVIS_TURN = "jarvis_turn"
+JARVIS_VOICE_TURN = "jarvis_voice_turn"
 JARVIS_SLOW = "jarvis_slow"
 JARVIS_DELIVER = "jarvis_deliver"
 JARVIS_REMEMBER = "jarvis_remember"

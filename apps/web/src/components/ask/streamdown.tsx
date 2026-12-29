@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import {
   parseInlineTokens,
   parseMarkdownBlocks,
@@ -8,25 +8,13 @@ import {
   type InlineToken,
   type MarkdownBlock,
 } from "../../lib/markdown";
+import { InteractiveDiagram } from "../diagrams/interactive-diagram";
 
 export interface StreamdownProps {
   content: string;
   onCitationClick?: (citationId: string) => void;
   isStreaming?: boolean;
   className?: string;
-}
-
-interface MermaidNode {
-  id: string;
-  label: string;
-  shape: "rect" | "round" | "decision" | "stadium";
-}
-
-interface MermaidEdge {
-  from: string;
-  to: string;
-  label?: string;
-  style: "arrow" | "line";
 }
 
 /**
@@ -62,213 +50,13 @@ function LatexMath({
 
   // Fallback renders raw TeX safely as escaped React text
   return displayMode ? (
-    <pre className="my-3 overflow-x-auto rounded-md border border-zinc-800 bg-zinc-900/90 p-3 text-center font-mono text-xs text-indigo-300">
+    <pre className="my-3 overflow-x-auto rounded-md border border-slate-700/60 bg-slate-900/90 p-3 text-center font-mono text-xs text-indigo-300">
       {tex}
     </pre>
   ) : (
-    <code className="mx-0.5 rounded border border-zinc-800 bg-zinc-900/70 px-1.5 py-0.5 font-mono text-xs text-indigo-300">
+    <code className="mx-0.5 rounded border border-slate-700/60 bg-slate-900/70 px-1.5 py-0.5 font-mono text-xs text-indigo-300">
       {tex}
     </code>
-  );
-}
-
-/**
- * Safe Mermaid Flowchart Renderer (SEC-28):
- * Parses nodes & edges into escaped React SVG nodes without script execution.
- */
-function MermaidDiagram({ code }: { code: string }): React.JSX.Element {
-  const [showRaw, setShowRaw] = useState(false);
-
-  const parsed = useMemo(() => {
-    const lines = code
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith("%%"));
-    const nodes = new Map<string, MermaidNode>();
-    const edges: MermaidEdge[] = [];
-    let direction: "TD" | "LR" = "TD";
-
-    const edgeRegex =
-      /([A-Za-z0-9_-]+)(?:\[(.*?)\]|\((.*?)\)|\{(.*?)\}|\(\[(.*?)\]\))?\s*(-->|---|-.->|==>)(?:\|(.*?)\|)?\s*([A-Za-z0-9_-]+)(?:\[(.*?)\]|\((.*?)\)|\{(.*?)\}|\(\[(.*?)\]\))?/;
-
-    for (const line of lines) {
-      if (line.startsWith("graph") || line.startsWith("flowchart")) {
-        if (line.includes("LR")) direction = "LR";
-        continue;
-      }
-      const match = line.match(edgeRegex);
-      if (match) {
-        const fromId = match[1];
-        const fromLabel =
-          match[2] || match[3] || match[4] || match[5] || fromId;
-        const fromShape = match[4]
-          ? "decision"
-          : match[5]
-            ? "stadium"
-            : match[3]
-              ? "round"
-              : "rect";
-        if (!nodes.has(fromId)) {
-          nodes.set(fromId, { id: fromId, label: fromLabel, shape: fromShape });
-        }
-
-        const toId = match[8];
-        const toLabel =
-          match[9] || match[10] || match[11] || match[12] || toId;
-        const toShape = match[11]
-          ? "decision"
-          : match[12]
-            ? "stadium"
-            : match[10]
-              ? "round"
-              : "rect";
-        if (!nodes.has(toId)) {
-          nodes.set(toId, { id: toId, label: toLabel, shape: toShape });
-        }
-
-        edges.push({
-          from: fromId,
-          to: toId,
-          label: match[7]?.trim(),
-          style: match[6].includes(">") ? "arrow" : "line",
-        });
-      }
-    }
-    return { direction, nodes: Array.from(nodes.values()), edges };
-  }, [code]);
-
-  if (showRaw || parsed.nodes.length === 0) {
-    return (
-      <div className="my-4 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-xs">
-        <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3 py-2">
-          <span className="text-zinc-400">Mermaid Diagram</span>
-          {parsed.nodes.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowRaw(false)}
-              className="text-indigo-400 hover:text-indigo-300"
-            >
-              View Diagram
-            </button>
-          )}
-        </div>
-        <pre className="overflow-x-auto p-3.5 text-zinc-300">{code}</pre>
-      </div>
-    );
-  }
-
-  const isTD = parsed.direction === "TD";
-  const nodeWidth = 156;
-  const nodeHeight = 42;
-  const gapX = isTD ? 36 : 72;
-  const gapY = isTD ? 56 : 36;
-
-  const positions = new Map<string, { x: number; y: number }>();
-  parsed.nodes.forEach((node, index) => {
-    const col = isTD ? index % 2 : Math.floor(index / 2);
-    const row = isTD ? Math.floor(index / 2) : index % 2;
-    positions.set(node.id, {
-      x: 24 + col * (nodeWidth + gapX),
-      y: 24 + row * (nodeHeight + gapY),
-    });
-  });
-
-  const maxCols = isTD
-    ? Math.min(2, parsed.nodes.length)
-    : Math.ceil(parsed.nodes.length / 2);
-  const maxRows = isTD
-    ? Math.ceil(parsed.nodes.length / 2)
-    : Math.min(2, parsed.nodes.length);
-  const svgWidth = Math.max(320, 48 + maxCols * (nodeWidth + gapX));
-  const svgHeight = Math.max(140, 48 + maxRows * (nodeHeight + gapY));
-
-  return (
-    <div className="my-4 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
-      <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/80 px-3 py-2 font-mono text-xs">
-        <span className="text-zinc-300">
-          DIAGRAM ({parsed.direction} · {parsed.nodes.length} nodes)
-        </span>
-        <button
-          type="button"
-          onClick={() => setShowRaw(true)}
-          className="text-indigo-400 hover:text-indigo-300"
-        >
-          Raw
-        </button>
-      </div>
-      <div className="flex justify-center overflow-x-auto bg-[#09090b] p-3">
-        <svg
-          width={svgWidth}
-          height={svgHeight}
-          className="max-w-full"
-          role="img"
-          aria-label="Flowchart diagram"
-        >
-          {parsed.edges.map((edge, idx) => {
-            const fromPos = positions.get(edge.from);
-            const toPos = positions.get(edge.to);
-            if (!fromPos || !toPos) return null;
-            const startX = fromPos.x + nodeWidth / 2;
-            const startY = fromPos.y + nodeHeight;
-            const endX = toPos.x + nodeWidth / 2;
-            const endY = toPos.y;
-            const midY = (startY + endY) / 2;
-            return (
-              <g key={`edge-${idx}`}>
-                <path
-                  d={`M ${startX} ${startY} C ${startX} ${midY}, ${endX} ${midY}, ${endX} ${endY}`}
-                  fill="none"
-                  stroke="#6366f1"
-                  strokeWidth="1.5"
-                  strokeDasharray={edge.style === "line" ? "4,4" : undefined}
-                />
-                {edge.label && (
-                  <text
-                    x={(startX + endX) / 2}
-                    y={midY}
-                    textAnchor="middle"
-                    fill="#c4b5fd"
-                    fontSize="10"
-                    fontFamily="monospace"
-                  >
-                    {edge.label}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-          {parsed.nodes.map((node) => {
-            const pos = positions.get(node.id);
-            if (!pos) return null;
-            const rx =
-              node.shape === "stadium" ? 20 : node.shape === "round" ? 10 : 4;
-            return (
-              <g key={node.id} transform={`translate(${pos.x}, ${pos.y})`}>
-                <rect
-                  width={nodeWidth}
-                  height={nodeHeight}
-                  rx={rx}
-                  fill="#18181b"
-                  stroke={node.shape === "decision" ? "#10b981" : "#6366f1"}
-                  strokeWidth="1.5"
-                />
-                <text
-                  x={nodeWidth / 2}
-                  y={nodeHeight / 2 + 4}
-                  textAnchor="middle"
-                  fill="#f4f4f5"
-                  fontSize="11"
-                >
-                  {node.label.length > 20
-                    ? `${node.label.slice(0, 18)}...`
-                    : node.label}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-      </div>
-    </div>
   );
 }
 
@@ -350,7 +138,7 @@ function renderBlock(
 ): React.JSX.Element {
   switch (block.type) {
     case "mermaid":
-      return <MermaidDiagram key={`b-${idx}`} code={block.code} />;
+      return <InteractiveDiagram key={`b-${idx}`} code={block.code} />;
     case "math":
       return <LatexMath key={`b-${idx}`} tex={block.tex} displayMode={true} />;
     case "code":

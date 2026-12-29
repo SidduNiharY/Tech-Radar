@@ -5,26 +5,35 @@
 @tailwind utilities;
 
 :root {
-  /* TechRadar Cyber-Academic Design System Tokens */
-  --background: #09090b;       /* Obsidian Noir */
-  --card-panel: #121215;       /* Obsidian Slate */
-  --card-border: rgba(255, 255, 255, 0.08);
-  --foreground: #f4f4f5;       /* Crisp Zinc */
-  --muted: #a1a1aa;
-  --muted-dark: #71717a;
+  /* TechRadar Brain — Midnight Aurora Glass Design Tokens */
+  --background: #060a14;
+  --background-elevated: #0b1222;
+  --card-panel: rgba(15, 23, 42, 0.68);
+  --card-panel-strong: rgba(15, 23, 42, 0.86);
+  --card-border: rgba(148, 163, 184, 0.16);
+  --card-border-hover: rgba(34, 211, 238, 0.36);
+  --foreground: #f8fafc;
+  --muted: #94a3b8;
+  --muted-dark: #64748b;
 
-  /* Accents */
-  --accent-emerald: #10b981;   /* Emerald */
-  --accent-amber: #f59e0b;     /* Amber */
-  --accent-indigo: #6366f1;    /* Indigo / Violet */
-  --accent-rose: #f43f5e;      /* Rose */
+  /* Aurora Accents */
+  --accent-cyan: #22d3ee;
+  --accent-indigo: #818cf8;
+  --accent-emerald: #34d399;
+  --accent-amber: #fbbf24;
+  --accent-rose: #fb7185;
 }
 
-/* Base Body */
+/* Deep Midnight Navy Canvas + Subtle Ambient Aurora Mesh */
 body {
   background-color: var(--background);
+  background-image:
+    radial-gradient(ellipse 80% 55% at 12% -10%, rgba(34, 211, 238, 0.13), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 88% -5%, rgba(99, 102, 241, 0.16), transparent 62%),
+    radial-gradient(ellipse 65% 50% at 50% 108%, rgba(16, 185, 129, 0.09), transparent 60%);
+  background-attachment: fixed;
   color: var(--foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   margin: 0;
   padding: 0;
   min-height: 100vh;
@@ -32,18 +41,69 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Panel & Card Styles */
+/* Luminous Frosted Glass Panels (upgrades every page automatically) */
+.aurora-panel,
 .obsidian-panel {
-  background-color: var(--card-panel);
+  background: linear-gradient(
+    180deg,
+    rgba(22, 33, 58, 0.72) 0%,
+    rgba(11, 18, 34, 0.78) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--card-border);
-  border-radius: 0.75rem;
+  border-radius: 1rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 12px 32px -12px rgba(2, 6, 23, 0.65);
+}
+
+.aurora-panel-interactive {
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+}
+
+.aurora-panel-interactive:hover {
+  border-color: var(--card-border-hover);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 16px 36px -12px rgba(8, 145, 178, 0.22);
+}
+
+.aurora-hero {
+  background: linear-gradient(
+    135deg,
+    rgba(14, 116, 144, 0.22) 0%,
+    rgba(49, 46, 129, 0.28) 52%,
+    rgba(15, 23, 42, 0.85) 100%
+  );
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  border-radius: 1.25rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 20px 44px -18px rgba(8, 145, 178, 0.28);
+}
+
+.aurora-btn-primary {
+  background: linear-gradient(135deg, #22d3ee 0%, #38bdf8 50%, #818cf8 100%);
+  color: #040814;
+  font-weight: 600;
+  box-shadow: 0 8px 20px -6px rgba(34, 211, 238, 0.45);
+  transition: filter 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.aurora-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 10px 24px -6px rgba(34, 211, 238, 0.6);
 }
 
 .glass-dock {
-  background: rgba(18, 18, 21, 0.85);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--card-border);
+  background: rgba(10, 16, 30, 0.82);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 0 16px 40px -10px rgba(2, 6, 23, 0.8);
 }
 
 /* Custom Scrollbars */
@@ -53,52 +113,66 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #09090b;
+  background: rgba(6, 10, 20, 0.6);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(34, 211, 238, 0.42);
+}
+
+/* Live Pipeline Flowing Dashed Edge Animation */
+@keyframes pipeline-dash-flow {
+  from {
+    stroke-dashoffset: 22;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-pipeline-dash {
+  animation: pipeline-dash-flow 0.9s linear infinite;
 }
 
 /* Jarvis Orb Animations */
 @keyframes orb-pulse-idle {
   0%, 100% {
     transform: scale(1);
-    box-shadow: 0 0 20px rgba(99, 102, 241, 0.35);
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.35), 0 0 42px rgba(129, 140, 248, 0.22);
   }
   50% {
     transform: scale(1.04);
-    box-shadow: 0 0 32px rgba(99, 102, 241, 0.55);
+    box-shadow: 0 0 34px rgba(34, 211, 238, 0.55), 0 0 56px rgba(129, 140, 248, 0.35);
   }
 }
 
 @keyframes orb-pulse-listening {
   0%, 100% {
     transform: scale(1);
-    box-shadow: 0 0 25px rgba(16, 185, 129, 0.5);
+    box-shadow: 0 0 28px rgba(52, 211, 153, 0.55);
   }
   50% {
     transform: scale(1.08);
-    box-shadow: 0 0 45px rgba(16, 185, 129, 0.75);
+    box-shadow: 0 0 48px rgba(34, 211, 238, 0.8);
   }
 }
 
 @keyframes orb-spin-thinking {
   0% {
     transform: rotate(0deg);
-    box-shadow: 0 0 25px rgba(245, 158, 11, 0.45);
+    box-shadow: 0 0 26px rgba(251, 191, 36, 0.48);
   }
   50% {
-    box-shadow: 0 0 40px rgba(99, 102, 241, 0.6);
+    box-shadow: 0 0 44px rgba(129, 140, 248, 0.65);
   }
   100% {
     transform: rotate(360deg);
-    box-shadow: 0 0 25px rgba(245, 158, 11, 0.45);
+    box-shadow: 0 0 26px rgba(251, 191, 36, 0.48);
   }
 }
 
@@ -118,13 +192,23 @@ body {
 }
 
 .animate-orb-listening {
-  animation: orb-pulse-listening 1.8s ease-in-out infinite;
+  animation: orb-pulse-listening 1.6s ease-in-out infinite;
 }
 
 .animate-orb-thinking {
-  animation: orb-spin-thinking 3s linear infinite;
+  animation: orb-spin-thinking 2.8s linear infinite;
 }
 
 .animate-ring-sound {
   animation: ring-expand-sound 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pipeline-dash,
+  .animate-orb-idle,
+  .animate-orb-listening,
+  .animate-orb-thinking,
+  .animate-ring-sound {
+    animation: none;
+  }
 }

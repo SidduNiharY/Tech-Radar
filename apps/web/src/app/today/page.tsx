@@ -120,9 +120,9 @@ export default function TodayPage(): React.JSX.Element {
           <button
             type="button"
             onClick={() => void loadToday()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 font-mono text-xs text-zinc-300 hover:border-zinc-700"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/75 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/45"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin text-cyan-300" : ""}`} />
             Refresh
           </button>
         }
@@ -160,7 +160,29 @@ export default function TodayPage(): React.JSX.Element {
           {grouped.length === 0 ? (
             <EmptyState
               title="No briefing stories yet"
-              description="Once the ingestion and briefing pipeline runs, stories will appear here grouped by section."
+              description="Once you enable feeds in sources.yaml or upload books & notes to your Library, daily stories and study plans will appear here automatically."
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <Link
+                    href="/library"
+                    className="aurora-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs"
+                  >
+                    Upload to Library
+                  </Link>
+                  <Link
+                    href="/ask"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/75 px-4 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/45"
+                  >
+                    Ask Vault
+                  </Link>
+                  <Link
+                    href="/jarvis"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/75 px-4 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/45"
+                  >
+                    Talk to Jarvis
+                  </Link>
+                </div>
+              }
             />
           ) : (
             <div className="space-y-6">

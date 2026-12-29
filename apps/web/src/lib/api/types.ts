@@ -625,6 +625,9 @@ export interface JarvisTurnReply {
   ticket_token?: string | null;
   action?: string | null;
   awaiting_tap?: boolean;
+  transcript?: string | null;
+  audio_b64?: string | null;
+  audio_mime?: string | null;
 }
 
 export interface JarvisConfirmOut {
