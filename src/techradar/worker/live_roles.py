@@ -20,7 +20,10 @@ from techradar.models.live import RoleRouter, listen, refresh_router
 
 logger = logging.getLogger(__name__)
 
-ROUTER = RoleRouter(Path("infra/models/roles.yaml"))
+_CONTAINER_ROLES_PATH = Path("/infra/models/roles.yaml")
+ROUTER = RoleRouter(
+    _CONTAINER_ROLES_PATH if _CONTAINER_ROLES_PATH.is_file() else Path("infra/models/roles.yaml")
+)
 START_TIMEOUT_S = 5.0
 _task: asyncio.Task[None] | None = None
 
