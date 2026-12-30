@@ -257,6 +257,7 @@ services:
       - ./vault-seed:/vault-seed:ro
     secrets:
       - tr_app_password
+      - tr_ro_password
     environment:
       TR_SECRETS_DIR: /run/secrets
       TR_TELEGRAM_OWNER_CHAT_ID: "${TR_TELEGRAM_OWNER_CHAT_ID:-0}"
