@@ -49,6 +49,119 @@ FRAME_MS_OUT = 20
 SAMPLES_PER_FRAME_OUT = LIVE_SAMPLE_RATE_OUT * FRAME_MS_OUT // 1000  # 960
 MAX_HISTORY_TURNS = 10
 MAX_UTTERANCE_SECONDS = 25.0
+DEFAULT_UDP_MIN = 40_000
+DEFAULT_UDP_MAX = 40_100
+_UDP_PORT_CURSOR = 0
+
+
+def _select_ice_addresses(addresses: list[str]) -> list[str]:
+    """Prefer Tailscale CGNAT (100.64.0.0/10) + loopback candidates when present."""
+    import ipaddress
+
+    tailscale_net = ipaddress.ip_network("100.64.0.0/10")
+    tailscale_addrs: list[str] = []
+    loopback_addrs: list[str] = []
+    for addr in addresses:
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if isinstance(ip, ipaddress.IPv4Address) and ip in tailscale_net:
+            tailscale_addrs.append(addr)
+        elif ip.is_loopback and isinstance(ip, ipaddress.IPv4Address):
+            loopback_addrs.append(addr)
+    if tailscale_addrs:
+        return tailscale_addrs + loopback_addrs
+    return list(addresses)
+
+
+def _patch_aioice_port_range(
+    min_port: int | None = None,
+    max_port: int | None = None,
+) -> None:
+    """Bind aioice host UDP sockets inside the Tailscale/UFW allowlisted range (40000-40100)."""
+    try:
+        from aioice import ice as aioice_ice  # type: ignore[import-not-found]
+    except Exception:
+        return
+
+    if getattr(aioice_ice.Connection, "_tr_port_range_patched", False):
+        return
+
+    lo = (
+        min_port
+        if min_port is not None
+        else int(os.environ.get("TR_VOICE_LIVE_UDP_MIN", str(DEFAULT_UDP_MIN)))
+    )
+    hi = (
+        max_port
+        if max_port is not None
+        else int(os.environ.get("TR_VOICE_LIVE_UDP_MAX", str(DEFAULT_UDP_MAX)))
+    )
+    if lo <= 0 or hi < lo or hi > 65535:
+        lo, hi = DEFAULT_UDP_MIN, DEFAULT_UDP_MAX
+
+    async def _bounded_get_component_candidates(
+        self: Any,
+        component: int,
+        addresses: list[str],
+        timeout: int = 5,  # noqa: ASYNC109 (matches aioice.Connection signature)
+    ) -> list[Any]:
+        global _UDP_PORT_CURSOR
+        candidates: list[Any] = []
+        loop = asyncio.get_running_loop()
+        target_addrs = _select_ice_addresses(list(addresses))
+        port_span = hi - lo + 1
+
+        host_protocols: list[Any] = []
+        for address in target_addrs:
+            transport = None
+            protocol = None
+            for offset in range(port_span):
+                port = lo + ((_UDP_PORT_CURSOR + offset) % port_span)
+                try:
+                    transport, protocol = await loop.create_datagram_endpoint(
+                        lambda: aioice_ice.StunProtocol(self),
+                        local_addr=(address, port),
+                    )
+                    _UDP_PORT_CURSOR = (port - lo + 1) % port_span
+                    break
+                except OSError:
+                    continue
+            if transport is None or protocol is None:
+                logger.warning("Could not bind WebRTC UDP socket on %s in %d-%d", address, lo, hi)
+                continue
+
+            sock = transport.get_extra_info("socket")
+            if sock is not None:
+                try:
+                    sock.setsockopt(
+                        aioice_ice.socket.SOL_SOCKET,
+                        aioice_ice.socket.SO_RCVBUF,
+                        aioice_ice.turn.UDP_SOCKET_BUFFER_SIZE,
+                    )
+                except Exception:
+                    logger.debug("SO_RCVBUF tuning skipped for WebRTC UDP socket", exc_info=True)
+
+            host_protocols.append(protocol)
+            candidate_address = protocol.transport.get_extra_info("sockname")
+            protocol.local_candidate = aioice_ice.Candidate(
+                foundation=aioice_ice.candidate_foundation("host", "udp", candidate_address[0]),
+                component=component,
+                transport="udp",
+                priority=aioice_ice.candidate_priority(component, "host"),
+                host=candidate_address[0],
+                port=candidate_address[1],
+                type="host",
+            )
+            candidates.append(protocol.local_candidate)
+
+        self._protocols += host_protocols
+        return candidates
+
+    aioice_ice.Connection.get_component_candidates = _bounded_get_component_candidates
+    aioice_ice.Connection._tr_port_range_patched = True
+
 
 JARVIS_LIVE_SYSTEM_PROMPT = (
     "You are Jarvis, Siddu's calm, fast, intelligent personal AI partner running 100% locally "
@@ -532,6 +645,9 @@ class LiveWebRTCPeer:
         except ImportError as exc:
             raise PipelineUnavailableError("aiortc is not installed in voice-live image") from exc
 
+        # Bind host UDP candidates strictly within the Tailscale/UFW range (40000-40100).
+        _patch_aioice_port_range()
+
         # Strictly zero external STUN/TURN servers (Tailscale / local network only).
         self._pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
         track_cls = _build_live_output_track_class()
@@ -543,7 +659,6 @@ class LiveWebRTCPeer:
         def on_datachannel(channel: Any) -> None:
             self._dc = channel
 
-            @channel.on("open")
             def on_open() -> None:
                 async def _warm_and_report() -> None:
                     cache = _get_engine_cache(self._model_root)
@@ -559,6 +674,11 @@ class LiveWebRTCPeer:
                     )
 
                 self._spawn(_warm_and_report())
+
+            if getattr(channel, "readyState", "") == "open":
+                on_open()
+            else:
+                channel.on("open", on_open)
 
             @channel.on("message")
             def on_message(message: Any) -> None:

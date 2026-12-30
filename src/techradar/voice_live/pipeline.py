@@ -114,7 +114,7 @@ async def _default_smallwebrtc_peer(
 
     from techradar.voice_live.webrtc_peer import LiveWebRTCPeer
 
-    model_root = Path(writer.base_dir) / "models"
+    model_root = Path(writer.root) / "models"
     return LiveWebRTCPeer(
         offer=offer,
         writer=writer,

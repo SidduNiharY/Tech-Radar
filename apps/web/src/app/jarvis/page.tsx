@@ -422,7 +422,8 @@ export default function JarvisPage(): React.JSX.Element {
       pc.ondatachannel = (ev) => attachChannel(ev.channel);
 
       pc.ontrack = (ev) => {
-        const [remoteStream] = ev.streams;
+        const remoteStream =
+          ev.streams[0] ?? (ev.track ? new MediaStream([ev.track]) : null);
         if (!remoteStream) return;
         if (remoteAudioRef.current) {
           remoteAudioRef.current.srcObject = remoteStream;

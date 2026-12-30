@@ -8,11 +8,17 @@ from pathlib import Path
 from starlette.testclient import TestClient
 
 from techradar.voice_live.identity import build_allowed_hosts, same_origin_tailscale_browser_ok
-from techradar.voice_live.pipeline import OfferRequest, PipecatVoicePipeline
+from techradar.voice_live.pipeline import (
+    OfferRequest,
+    PipecatVoicePipeline,
+    _default_smallwebrtc_peer,
+)
 from techradar.voice_live.server import VoiceLiveConfig, VoiceLiveServer
+from techradar.voice_live.session_files import SessionWriter
 from techradar.voice_live.webrtc_peer import (
     AdaptiveEnergyVAD,
     SentenceStreamSplitter,
+    _select_ice_addresses,
     strip_mermaid_blocks,
 )
 
@@ -173,3 +179,24 @@ def test_same_origin_tailscale_browser_auth_allows_owner_without_browser_secret(
             json=offer,
         )
         assert loopback_no_tok.status_code == 401
+
+
+async def test_default_peer_resolves_model_root_from_session_writer_root(tmp_path: Path) -> None:
+    writer = SessionWriter(tmp_path / "voice-live", "sess-root-check")
+    offer = OfferRequest(
+        sdp="v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n",
+        type="offer",
+        brief={"mode": "conversation"},  # type: ignore[arg-type]
+        jarvis=True,
+    )
+    peer = await _default_smallwebrtc_peer(offer, writer, "You are Jarvis.")
+    assert peer._model_root == tmp_path / "voice-live" / "models"  # type: ignore[attr-defined]
+    await peer.disconnect()
+
+
+def test_select_ice_addresses_prefers_tailscale_and_loopback() -> None:
+    addrs = ["172.18.0.1", "192.168.29.42", "100.104.211.78", "127.0.0.1", "fe80::1"]
+    assert _select_ice_addresses(addrs) == ["100.104.211.78", "127.0.0.1"]
+    # Without a Tailscale IP, keep all local addresses intact
+    local_only = ["192.168.1.5", "127.0.0.1"]
+    assert _select_ice_addresses(local_only) == local_only
