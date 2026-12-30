@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from techradar.db.engine import DbRole, make_session_factory
 from techradar.settings import Settings, read_secret
+from techradar.worker.names import queue_for_task
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +78,10 @@ class Resources:
     async def defer(self, task_name: str, args: Mapping[str, Any]) -> None:
         """Queue a job by name with keyword arguments (the worker owns the code)."""
         queue = await self.queue()
-        await queue.configure_task(name=task_name).defer_async(**dict(args))
+        await queue.configure_task(
+            name=task_name,
+            queue=queue_for_task(task_name),
+        ).defer_async(**dict(args))
 
     async def aclose(self) -> None:
         if self._queue is not None:
