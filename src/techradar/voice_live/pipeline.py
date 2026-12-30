@@ -23,6 +23,25 @@ logger = logging.getLogger(__name__)
 
 MAX_SDP_CHARS = 32_768
 DEFAULT_LOOPBACK_OLLAMA = "http://127.0.0.1:11435"
+APPROVED_LIVE_LLM_MODELS: frozenset[str] = frozenset(
+    {
+        "gemma4:e2b-it-qat",
+        "qwen3.5:4b",
+        "gemma4:e4b-it-qat",
+        "qwen3.5:9b",
+        "gemma4:12b-it-qat",
+    }
+)
+
+
+def validate_live_llm_model(tag: str | None, fallback: str) -> str:
+    """Validate optional client-selected live SLM tag against approved local models (SEC-23)."""
+    if tag is None or not tag.strip():
+        return fallback
+    cleaned = tag.strip()
+    if cleaned not in APPROVED_LIVE_LLM_MODELS:
+        raise ValueError(f"SEC-23: model {cleaned!r} is not an approved local live-voice SLM")
+    return cleaned
 
 
 class PipelineUnavailableError(RuntimeError):
@@ -39,6 +58,7 @@ class OfferRequest(BaseModel):
     brief: SessionBrief
     session_id: str | None = Field(default=None, max_length=64)
     jarvis: bool = False
+    llm_model: str | None = Field(default=None, max_length=100)
 
 
 class OfferAnswer(BaseModel):
@@ -157,10 +177,11 @@ class PipecatVoicePipeline:
         return tuple(self._sessions.keys())
 
     async def handle_offer(self, offer: OfferRequest, writer: SessionWriter) -> OfferAnswer:
+        selected_model = validate_live_llm_model(offer.llm_model, self.llm_model)
         system_prompt = render_mode_system_prompt(offer.brief)
         writer.add_event(
             "offer_received",
-            {"mode": offer.brief.mode, "jarvis": offer.jarvis},
+            {"mode": offer.brief.mode, "jarvis": offer.jarvis, "llm_model": selected_model},
         )
         if self._peer_factory is not None:
             maybe_peer = self._peer_factory(offer, writer, system_prompt)
@@ -171,7 +192,7 @@ class PipecatVoicePipeline:
                 writer,
                 system_prompt,
                 ollama_base_url=self.ollama_base_url,
-                llm_model=self.llm_model,
+                llm_model=selected_model,
                 echo_filter=self.echo_filter,
                 on_disconnect=self._handle_peer_disconnect,
             )
@@ -220,6 +241,7 @@ class PipecatVoicePipeline:
 
 
 __all__ = [
+    "APPROVED_LIVE_LLM_MODELS",
     "DEFAULT_LOOPBACK_OLLAMA",
     "MAX_SDP_CHARS",
     "OfferAnswer",
@@ -229,5 +251,6 @@ __all__ = [
     "PipelineUnavailableError",
     "VoicePipeline",
     "WebRTCPeer",
+    "validate_live_llm_model",
     "validate_loopback_ollama_url",
 ]

@@ -14,6 +14,7 @@ Runs strictly on the local host (`aiortc`, zero external STUN/TURN servers, zero
 from __future__ import annotations
 
 import asyncio
+import base64
 import fractions
 import json
 import logging
@@ -309,9 +310,9 @@ class AdaptiveEnergyVAD:
         self,
         *,
         sample_rate: int = LIVE_SAMPLE_RATE_IN,
-        silence_ms: int = 750,
-        min_speech_ms: int = 160,
-        barge_in_ms: int = 220,
+        silence_ms: int = 850,
+        min_speech_ms: int = 220,
+        barge_in_ms: int = 280,
         max_utterance_s: float = MAX_UTTERANCE_SECONDS,
     ) -> None:
         self.sample_rate = sample_rate
@@ -346,8 +347,8 @@ class AdaptiveEnergyVAD:
             return VadResult()
 
         rms = self.rms_int16(pcm_16k_int16)
-        threshold = max(0.014, self._noise_floor * 2.8)
-        barge_threshold = max(0.028, self._noise_floor * 4.0)
+        threshold = max(0.020, self._noise_floor * 3.0)
+        barge_threshold = max(0.045, self._noise_floor * 4.5)
 
         if not self._in_speech:
             if rms < threshold:
@@ -426,6 +427,31 @@ def resample_to_48k_int16(samples: Any, src_rate: int) -> bytes:
         arr = np.interp(x_new, x_old, arr).astype(np.float32)
     clipped = np.clip(arr, -1.0, 1.0)
     return (clipped * 32767.0).astype("<i2").tobytes()
+
+
+def encode_pcm16_chunks(samples: Any, *, chunk_bytes: int = 16_000) -> list[str]:
+    """Encode float32 audio samples into SCTP-safe base64 PCM16 LE chunks."""
+    import numpy as np
+
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0:
+        return []
+    clipped = np.clip(arr, -1.0, 1.0)
+    raw = (clipped * 32767.0).astype("<i2").tobytes()
+    step = max(2, chunk_bytes - (chunk_bytes % 2))
+    return [base64.b64encode(raw[i : i + step]).decode("ascii") for i in range(0, len(raw), step)]
+
+
+def clean_live_subtitle(raw_text: str) -> str:
+    """Format in-flight LLM output as clean spoken subtitles, hiding code/mermaid fences."""
+    cleaned = _MERMAID_FENCE_RE.sub(" ", raw_text)
+    cleaned = re.sub(r"```[\s\S]*?```", " ", cleaned)
+    # Hide any still-open trailing code fence while tokens are streaming
+    fence_pos = cleaned.find("```")
+    if fence_pos != -1:
+        cleaned = cleaned[:fence_pos]
+    cleaned = re.sub(r"[`*_#]+", "", cleaned)
+    return " ".join(cleaned.split()).strip()
 
 
 def _find_live_stt_dir(model_root: Path) -> Path | None:
@@ -665,16 +691,22 @@ class LiveWebRTCPeer:
             def on_open() -> None:
                 async def _warm_and_report() -> None:
                     cache = _get_engine_cache(self._model_root)
-                    has_stt = (await asyncio.to_thread(cache.get_stt)) is not None
-                    has_tts = (await asyncio.to_thread(cache.get_tts)) is not None
+                    stt_engine = await asyncio.to_thread(cache.get_stt)
+                    tts_engine = await asyncio.to_thread(cache.get_tts)
                     self._send_event(
                         {
                             "type": "live-status",
-                            "stt_ready": has_stt,
-                            "tts_ready": has_tts,
+                            "stt_ready": stt_engine is not None,
+                            "tts_ready": tts_engine is not None,
                             "model": self._llm_model,
                         }
                     )
+                    # Pre-warm Kokoro/espeak off the event loop so turn 1 speaks fast
+                    if tts_engine is not None:
+                        try:
+                            await asyncio.to_thread(tts_engine.synthesize, "Ready.")
+                        except Exception:
+                            logger.debug("Kokoro pre-warm skipped", exc_info=True)
 
                 self._spawn(_warm_and_report())
 
@@ -785,12 +817,7 @@ class LiveWebRTCPeer:
 
                 if vad_res.utterance_pcm is not None:
                     self._send_event({"type": "user-stopped-speaking"})
-                    self._send_event({"type": "bot-thinking"})
-                    if self._active_turn_task is not None and not self._active_turn_task.done():
-                        self._active_turn_task.cancel()
-                    self._active_turn_task = self._spawn(
-                        self._handle_utterance(vad_res.utterance_pcm)
-                    )
+                    self._spawn(self._handle_utterance(vad_res.utterance_pcm))
 
     async def _handle_utterance(self, pcm_16k: bytes) -> None:
         cache = _get_engine_cache(self._model_root)
@@ -818,16 +845,18 @@ class LiveWebRTCPeer:
             return
         except Exception:
             logger.warning("live STT transcription failed", exc_info=True)
-            self._send_event({"type": "bot-stopped-speaking"})
             return
 
-        if not transcript or self._echo.drop(transcript, at=time.monotonic()):
-            self._send_event({"type": "bot-stopped-speaking"})
+        if len(transcript) < 2 or self._echo.drop(transcript, at=time.monotonic()):
             return
 
+        # Verified real user speech: now cancel any previous turn and run the new one
+        if self._active_turn_task is not None and not self._active_turn_task.done():
+            self._trigger_barge_in()
         self._send_event({"type": "user-transcription", "text": transcript, "final": True})
+        self._send_event({"type": "bot-thinking"})
         self._writer.add_event("user_utterance", {"chars": len(transcript)})
-        await self._run_llm_and_tts(transcript)
+        self._active_turn_task = self._spawn(self._run_llm_and_tts(transcript))
 
     async def _run_llm_and_tts(self, user_text: str) -> None:
         messages = [
@@ -853,6 +882,7 @@ class LiveWebRTCPeer:
                 try:
                     samples, sr = await asyncio.to_thread(tts.synthesize, sentence)
                     pcm_48k = await asyncio.to_thread(resample_to_48k_int16, samples, sr)
+                    b64_chunks = await asyncio.to_thread(encode_pcm16_chunks, samples)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
@@ -863,10 +893,16 @@ class LiveWebRTCPeer:
                         started_speaking = True
                         self._send_event({"type": "bot-started-speaking"})
                     self._out_track.push_pcm_48k(pcm_48k)
+                    for b64_chunk in b64_chunks:
+                        self._send_event(
+                            {"type": "bot-audio-chunk", "sr": int(sr), "pcm_b64": b64_chunk}
+                        )
                     dur_s = len(pcm_48k) / (2 * LIVE_SAMPLE_RATE_OUT)
                     self._echo.speaking(sentence, start=t0, end=time.monotonic() + dur_s)
 
         tts_task = asyncio.create_task(_tts_consumer())
+        last_subtitle_sent = 0.0
+        last_subtitle_text = ""
         try:
             payload = {
                 "model": self._llm_model,
@@ -891,6 +927,15 @@ class LiveWebRTCPeer:
                     token = str(chunk.get("message", {}).get("content", "") or "")
                     if token:
                         full_reply_parts.append(token)
+                        now = time.monotonic()
+                        if now - last_subtitle_sent >= 0.12:
+                            sub_text = clean_live_subtitle("".join(full_reply_parts))
+                            if sub_text and sub_text != last_subtitle_text:
+                                self._send_event(
+                                    {"type": "bot-subtitle", "text": sub_text, "final": False}
+                                )
+                                last_subtitle_text = sub_text
+                                last_subtitle_sent = now
                         sentences, diagrams = splitter.feed(token)
                         for diag in diagrams:
                             self._send_event({"type": "live-diagram", "code": diag})
@@ -905,15 +950,19 @@ class LiveWebRTCPeer:
             for sent in tail_sents:
                 await tts_queue.put(sent)
             await tts_queue.put(None)
-            await tts_task
 
             full_reply = "".join(full_reply_parts).strip()
             if full_reply:
+                final_sub = clean_live_subtitle(full_reply)
+                if final_sub:
+                    self._send_event({"type": "bot-subtitle", "text": final_sub, "final": True})
                 self._history.append({"role": "user", "content": user_text})
                 self._history.append({"role": "assistant", "content": full_reply})
                 self._history = self._history[-(MAX_HISTORY_TURNS * 2) :]
                 self._send_event({"type": "bot-transcription", "text": full_reply, "final": True})
                 self._writer.add_event("bot_reply", {"chars": len(full_reply)})
+
+            await tts_task
 
             if tts is None:
                 self._send_event({"type": "bot-stopped-speaking"})

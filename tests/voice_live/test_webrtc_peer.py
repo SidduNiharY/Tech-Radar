@@ -12,6 +12,7 @@ from techradar.voice_live.pipeline import (
     OfferRequest,
     PipecatVoicePipeline,
     _default_smallwebrtc_peer,
+    validate_live_llm_model,
 )
 from techradar.voice_live.server import VoiceLiveConfig, VoiceLiveServer
 from techradar.voice_live.session_files import SessionWriter
@@ -19,6 +20,8 @@ from techradar.voice_live.webrtc_peer import (
     AdaptiveEnergyVAD,
     SentenceStreamSplitter,
     _select_ice_addresses,
+    clean_live_subtitle,
+    encode_pcm16_chunks,
     strip_mermaid_blocks,
 )
 
@@ -223,3 +226,32 @@ async def test_server_releases_gpu_lease_automatically_on_peer_disconnect(tmp_pa
     assert server.lease.is_held() is False
     assert "sess-auto-drop" not in server._writers
     assert writer.closed is True
+
+
+def test_clean_live_subtitle_hides_complete_and_partial_mermaid_fences() -> None:
+    assert clean_live_subtitle("Hello **Siddu**! ```mermaid\ngraph TD\nA-->B") == "Hello Siddu!"
+    assert (
+        clean_live_subtitle("First part.\n```mermaid\nflowchart LR\nA-->B\n```\nSecond part.")
+        == "First part. Second part."
+    )
+
+
+def test_encode_pcm16_chunks_splits_large_audio_safely() -> None:
+    import base64
+
+    import numpy as np
+
+    samples = np.linspace(-0.5, 0.5, 24_000, dtype=np.float32)  # 48,000 raw PCM16 bytes
+    chunks = encode_pcm16_chunks(samples, chunk_bytes=16_000)
+    assert len(chunks) == 3
+    decoded = b"".join(base64.b64decode(c) for c in chunks)
+    assert len(decoded) == 48_000
+
+
+def test_validate_live_llm_model_enforces_approved_allowlist() -> None:
+    import pytest
+
+    assert validate_live_llm_model(None, "gemma4:e2b-it-qat") == "gemma4:e2b-it-qat"
+    assert validate_live_llm_model("qwen3.5:4b", "gemma4:e2b-it-qat") == "qwen3.5:4b"
+    with pytest.raises(ValueError, match="SEC-23"):
+        validate_live_llm_model("unapproved:latest", "gemma4:e2b-it-qat")
