@@ -338,6 +338,10 @@ class VoiceLiveServer:
 
             try:
                 answer = await server.pipeline.handle_offer(body, writer)
+            except ValueError as exc:
+                writer.close(partial=True)
+                server.lease.release(sid)
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
             except PipelineUnavailableError as exc:
                 writer.close(partial=True)
                 server.lease.release(sid)

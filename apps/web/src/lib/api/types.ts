@@ -433,6 +433,14 @@ export interface ModelsStatus {
   ram_available_bytes: number;
 }
 
+export interface GpuStats {
+  name: string;
+  mem_total: number;
+  mem_used: number;
+  temp_c: number;
+  util_pct: number;
+}
+
 export interface RoleAssignment {
   role: string;
   tag: string;

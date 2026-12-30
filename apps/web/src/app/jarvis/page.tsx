@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   CheckCircle2,
   Clock,
+  Cpu,
   Mic,
   PhoneOff,
   Play,
@@ -14,7 +15,9 @@ import {
   Send,
   ShieldCheck,
   Square,
+  Subtitles,
   Terminal,
+  Volume2,
 } from "lucide-react";
 import { apiFetch, BffClientError, getTabSessionId } from "@/lib/api/client";
 import {
@@ -25,6 +28,7 @@ import {
   type JarvisSessionOut,
   type JarvisTurnReply,
   type JarvisWriteOut,
+  type ModelRegistryOut,
   type NormalizedTicket,
   type TicketResponse,
 } from "@/lib/api/types";
@@ -80,6 +84,8 @@ interface LiveDataChannelEvent {
     | "bot-thinking"
     | "user-transcription"
     | "bot-transcription"
+    | "bot-subtitle"
+    | "bot-audio-chunk"
     | "live-diagram"
     | "live-status";
   text?: string;
@@ -88,7 +94,12 @@ interface LiveDataChannelEvent {
   stt_ready?: boolean;
   tts_ready?: boolean;
   model?: string;
+  sr?: number;
+  pcm_b64?: string;
 }
+
+const LIVE_VOICE_MODEL_KEY = "tr.live_voice_model";
+const DEFAULT_LIVE_MODELS = ["gemma4:e2b-it-qat", "qwen3.5:4b"];
 
 const SLOW_POLL_INTERVAL_MS = 2000;
 const SLOW_POLL_MAX_MS = 60_000;
@@ -113,6 +124,27 @@ export default function JarvisPage(): React.JSX.Element {
   const [liveAudioLevel, setLiveAudioLevel] = useState(0);
   const [liveModelBadge, setLiveModelBadge] = useState<string | null>(null);
   const [liveDiagramCode, setLiveDiagramCode] = useState<string | null>(null);
+
+  // Live Subtitles (CC) & TUF Live Voice SLM selector
+  const [showSubtitles, setShowSubtitles] = useState(true);
+  const [subtitleUser, setSubtitleUser] = useState<string>("");
+  const [subtitleJarvis, setSubtitleJarvis] = useState<string>("");
+  const [subtitleStreaming, setSubtitleStreaming] = useState(false);
+  const [speakerOutputLevel, setSpeakerOutputLevel] = useState(0);
+  const [audioPlayError, setAudioPlayError] = useState<string | null>(null);
+  const [selectedLiveModel, setSelectedLiveModel] = useState<string>("gemma4:e2b-it-qat");
+  const [availableLiveModels, setAvailableLiveModels] = useState<
+    Array<{ tag: string; family: string; installed: boolean; note: string }>
+  >(
+    DEFAULT_LIVE_MODELS.map((tag) => ({
+      tag,
+      family: tag.startsWith("gemma") ? "gemma" : "qwen",
+      installed: true,
+      note: tag.startsWith("gemma")
+        ? "Fast real-time voice (~2.7 GB VRAM)"
+        : "Stronger reasoning (~3.3 GB VRAM)",
+    }))
+  );
 
   const [pipelineMode, setPipelineMode] = useState<PipelineMode>("jarvis-voice");
   const [pipelineStage, setPipelineStage] = useState<PipelineStageKey>("idle");
@@ -146,10 +178,165 @@ export default function JarvisPage(): React.JSX.Element {
   const dcRef = useRef<RTCDataChannel | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const speakerGainRef = useRef<GainNode | null>(null);
+  const activeAudioNodesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const nextAudioTimeRef = useRef<number>(0);
+  const isMutedRef = useRef<boolean>(false);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const remoteAnalyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const ensureAudioContext = useCallback((): AudioContext | null => {
+    if (typeof window === "undefined" || typeof AudioContext === "undefined") {
+      return null;
+    }
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === "closed") {
+      ctx = new AudioContext();
+      audioCtxRef.current = ctx;
+      const gain = ctx.createGain();
+      gain.gain.value = isMutedRef.current ? 0 : 1;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      gain.connect(analyser);
+      analyser.connect(ctx.destination);
+      speakerGainRef.current = gain;
+      remoteAnalyserRef.current = analyser;
+      nextAudioTimeRef.current = 0;
+    }
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {
+        setAudioPlayError("Browser paused speaker output. Click 'Enable Sound' to hear Jarvis.");
+      });
+    }
+    return ctx;
+  }, []);
+
+  const clearSpokenAudio = useCallback(() => {
+    for (const node of activeAudioNodesRef.current) {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // Node already stopped
+      }
+    }
+    activeAudioNodesRef.current.clear();
+    nextAudioTimeRef.current = 0;
+  }, []);
+
+  const enqueueSpokenPcm16 = useCallback(
+    (pcmB64: string, sampleRate: number) => {
+      if (isMutedRef.current || !pcmB64) return;
+      const ctx = ensureAudioContext();
+      const gain = speakerGainRef.current;
+      if (!ctx || !gain) return;
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {
+          setAudioPlayError("Browser blocked audio playback. Click 'Enable Sound' to hear Jarvis.");
+        });
+      }
+      try {
+        const binary = window.atob(pcmB64);
+        const sampleCount = Math.floor(binary.length / 2);
+        if (sampleCount === 0) return;
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const view = new DataView(bytes.buffer);
+        const floatSamples = new Float32Array(sampleCount);
+        for (let i = 0; i < sampleCount; i += 1) {
+          floatSamples[i] = view.getInt16(i * 2, true) / 32768;
+        }
+        const safeRate = Math.max(8000, Math.min(96000, sampleRate || 24000));
+        const audioBuf = ctx.createBuffer(1, sampleCount, safeRate);
+        audioBuf.copyToChannel(floatSamples, 0);
+
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuf;
+        source.connect(gain);
+
+        const now = ctx.currentTime;
+        const startAt = Math.max(now + 0.015, nextAudioTimeRef.current);
+        nextAudioTimeRef.current = startAt + audioBuf.duration;
+
+        activeAudioNodesRef.current.add(source);
+        source.onended = () => {
+          activeAudioNodesRef.current.delete(source);
+          if (activeAudioNodesRef.current.size === 0) {
+            setOrbState((prev) => (prev === "speaking" ? "listening" : prev));
+          }
+        };
+        source.start(startAt);
+        setAudioPlayError(null);
+      } catch {
+        // Ignore malformed PCM chunk
+      }
+    },
+    [ensureAudioContext]
+  );
+
+  const testSpeaker = useCallback(() => {
+    const ctx = ensureAudioContext();
+    const gain = speakerGainRef.current;
+    if (!ctx || !gain) return;
+    void ctx.resume().then(() => {
+      setAudioPlayError(null);
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(659.25, now + 0.12);
+      env.gain.setValueAtTime(0.001, now);
+      env.gain.exponentialRampToValueAtTime(0.18, now + 0.03);
+      env.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(env);
+      env.connect(gain);
+      osc.start(now);
+      osc.stop(now + 0.3);
+      setStatusMsg("Speaker test chime played! If you heard two tones, Mac audio is ready.");
+    });
+  }, [ensureAudioContext]);
+
+  // Load installed TUF SLMs for Live Voice toggle
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const saved = window.localStorage.getItem(LIVE_VOICE_MODEL_KEY);
+      if (saved) setSelectedLiveModel(saved);
+    }
+    void apiFetch<ModelRegistryOut>("/api/models/registry")
+      .then((reg) => {
+        const chatModels = reg.approved.filter(
+          (m) =>
+            m.installed &&
+            (m.roles.includes("worker") || m.roles.includes("checker"))
+        );
+        if (chatModels.length > 0) {
+          setAvailableLiveModels(
+            chatModels.map((m) => ({
+              tag: m.tag,
+              family: m.family,
+              installed: m.installed,
+              note: m.note,
+            }))
+          );
+          setSelectedLiveModel((curr) =>
+            chatModels.some((m) => m.tag === curr) ? curr : chatModels[0].tag
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const chooseLiveModel = (tag: string) => {
+    setSelectedLiveModel(tag);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LIVE_VOICE_MODEL_KEY, tag);
+    }
+  };
 
   const loadWrites = useCallback(async () => {
     try {
@@ -206,16 +393,20 @@ export default function JarvisPage(): React.JSX.Element {
         }
         localStreamRef.current = null;
       }
+      clearSpokenAudio();
       if (audioCtxRef.current) {
         void audioCtxRef.current.close().catch(() => undefined);
         audioCtxRef.current = null;
       }
+      speakerGainRef.current = null;
       micAnalyserRef.current = null;
       remoteAnalyserRef.current = null;
       if (remoteAudioRef.current) {
         remoteAudioRef.current.srcObject = null;
       }
       setLiveAudioLevel(0);
+      setSpeakerOutputLevel(0);
+      setSubtitleStreaming(false);
       setLiveConnected(false);
       setLiveConnecting(false);
       setLiveSessionId(null);
@@ -226,7 +417,7 @@ export default function JarvisPage(): React.JSX.Element {
         "Live session ended. Tap Go Live anytime to resume hands-free voice."
       );
     },
-    []
+    [clearSpokenAudio]
   );
 
   useEffect(() => {
@@ -279,88 +470,121 @@ export default function JarvisPage(): React.JSX.Element {
     }
   };
 
-  const handleLiveEvent = useCallback((evt: LiveDataChannelEvent) => {
-    switch (evt.type) {
-      case "live-status": {
-        if (evt.model) setLiveModelBadge(evt.model);
-        if (evt.stt_ready === false || evt.tts_ready === false) {
-          setStatusMsg(
-            "Connected to Live Voice! Local Whisper/Kokoro weights are still being provisioned—typed messages in this live session still stream in real time."
+  const handleLiveEvent = useCallback(
+    (evt: LiveDataChannelEvent) => {
+      switch (evt.type) {
+        case "live-status": {
+          if (evt.model) setLiveModelBadge(evt.model);
+          if (evt.stt_ready === false || evt.tts_ready === false) {
+            setStatusMsg(
+              "Connected to Live Voice! Local Whisper/Kokoro weights are still being provisioned—typed messages in this live session still stream in real time."
+            );
+          }
+          break;
+        }
+        case "user-started-speaking":
+          setOrbState("listening");
+          setPipelineMode("jarvis-voice");
+          setPipelineStage("input");
+          setPipelineMessage(
+            "Listening to you live (speak naturally—barge-in enabled)..."
           );
-        }
-        break;
+          break;
+        case "user-stopped-speaking":
+          setOrbState("thinking");
+          setPipelineStage("retrieving");
+          setPipelineMessage("Transcribing speech locally with Faster-Whisper...");
+          break;
+        case "bot-thinking":
+          setOrbState("thinking");
+          setSubtitleJarvis("");
+          setSubtitleStreaming(true);
+          setPipelineStage("answering");
+          setPipelineMessage(
+            `Jarvis (${liveModelBadge ?? selectedLiveModel}) is streaming a reply on TUF RTX 3060...`
+          );
+          break;
+        case "bot-started-speaking":
+          setOrbState("speaking");
+          setPipelineStage("speaking");
+          setPipelineMessage(
+            "Jarvis is speaking live — start talking anytime to interrupt"
+          );
+          break;
+        case "bot-stopped-speaking":
+          clearSpokenAudio();
+          setSubtitleStreaming(false);
+          setOrbState("listening");
+          setPipelineStage("input");
+          setPipelineMessage("Listening hands-free — talk whenever you're ready");
+          break;
+        case "bot-subtitle":
+          if (evt.text) {
+            setSubtitleJarvis(evt.text);
+            setSubtitleStreaming(!evt.final);
+          }
+          break;
+        case "bot-audio-chunk":
+          if (evt.pcm_b64) {
+            enqueueSpokenPcm16(evt.pcm_b64, evt.sr ?? 24000);
+          }
+          break;
+        case "user-transcription":
+          if (evt.text) {
+            const spokenText = evt.text;
+            setSubtitleUser(spokenText);
+            setTurns((prev) => [
+              ...prev,
+              {
+                id: `live-me-${Date.now()}-${prev.length}`,
+                role: "me",
+                viaVoice: true,
+                text: spokenText,
+                at: new Date().toLocaleTimeString(),
+              },
+            ]);
+          }
+          break;
+        case "bot-transcription":
+          if (evt.text) {
+            const replyText = evt.text;
+            setSubtitleStreaming(false);
+            setTurns((prev) => [
+              ...prev,
+              {
+                id: `live-jarvis-${Date.now()}-${prev.length}`,
+                role: "jarvis",
+                text: replyText,
+                at: new Date().toLocaleTimeString(),
+              },
+            ]);
+          }
+          break;
+        case "live-diagram":
+          if (evt.code) {
+            setLiveDiagramCode(evt.code);
+          }
+          break;
       }
-      case "user-started-speaking":
-        setOrbState("listening");
-        setPipelineMode("jarvis-voice");
-        setPipelineStage("input");
-        setPipelineMessage("Listening to you live (speak naturally—barge-in enabled)...");
-        break;
-      case "user-stopped-speaking":
-        setOrbState("thinking");
-        setPipelineStage("retrieving");
-        setPipelineMessage("Transcribing speech locally with Faster-Whisper...");
-        break;
-      case "bot-thinking":
-        setOrbState("thinking");
-        setPipelineStage("answering");
-        setPipelineMessage("Jarvis is streaming a reply on local RTX 3060...");
-        break;
-      case "bot-started-speaking":
-        setOrbState("speaking");
-        setPipelineStage("speaking");
-        setPipelineMessage("Jarvis is speaking live — start talking anytime to interrupt");
-        break;
-      case "bot-stopped-speaking":
-        setOrbState("listening");
-        setPipelineStage("input");
-        setPipelineMessage("Listening hands-free — talk whenever you're ready");
-        break;
-      case "user-transcription":
-        if (evt.text) {
-          const spokenText = evt.text;
-          setTurns((prev) => [
-            ...prev,
-            {
-              id: `live-me-${Date.now()}-${prev.length}`,
-              role: "me",
-              viaVoice: true,
-              text: spokenText,
-              at: new Date().toLocaleTimeString(),
-            },
-          ]);
-        }
-        break;
-      case "bot-transcription":
-        if (evt.text) {
-          const replyText = evt.text;
-          setTurns((prev) => [
-            ...prev,
-            {
-              id: `live-jarvis-${Date.now()}-${prev.length}`,
-              role: "jarvis",
-              text: replyText,
-              at: new Date().toLocaleTimeString(),
-            },
-          ]);
-        }
-        break;
-      case "live-diagram":
-        if (evt.code) {
-          setLiveDiagramCode(evt.code);
-        }
-        break;
-    }
-  }, []);
+    },
+    [clearSpokenAudio, enqueueSpokenPcm16, liveModelBadge, selectedLiveModel]
+  );
 
   const startLiveVoice = useCallback(async () => {
     if (isMuted || liveConnected || liveConnecting) return;
     setError(null);
+    setAudioPlayError(null);
     setStatusMsg(null);
+    setSubtitleUser("");
+    setSubtitleJarvis("");
+    setSubtitleStreaming(false);
     setLiveConnecting(true);
     setPipelineMode("jarvis-voice");
     setPipelineStage("input");
     setPipelineMessage("Opening local WebRTC live voice stream over Tailscale...");
+
+    // Unlock WebAudio synchronously inside the user click gesture (critical on Mac Safari/Chrome)
+    const unlockedCtx = ensureAudioContext();
 
     try {
       if (
@@ -382,11 +606,9 @@ export default function JarvisPage(): React.JSX.Element {
       });
       localStreamRef.current = stream;
 
-      if (typeof AudioContext !== "undefined") {
-        const ctx = new AudioContext();
-        audioCtxRef.current = ctx;
-        const micSource = ctx.createMediaStreamSource(stream);
-        const micAnalyser = ctx.createAnalyser();
+      if (unlockedCtx) {
+        const micSource = unlockedCtx.createMediaStreamSource(stream);
+        const micAnalyser = unlockedCtx.createAnalyser();
         micAnalyser.fftSize = 256;
         micSource.connect(micAnalyser);
         micAnalyserRef.current = micAnalyser;
@@ -394,6 +616,7 @@ export default function JarvisPage(): React.JSX.Element {
         const tick = () => {
           const m = levelFromAnalyser(micAnalyserRef.current);
           const r = levelFromAnalyser(remoteAnalyserRef.current);
+          setSpeakerOutputLevel(r);
           setLiveAudioLevel(Math.max(m, r));
           rafRef.current = window.requestAnimationFrame(tick);
         };
@@ -431,18 +654,11 @@ export default function JarvisPage(): React.JSX.Element {
         const remoteStream =
           ev.streams[0] ?? (ev.track ? new MediaStream([ev.track]) : null);
         if (!remoteStream) return;
+        // Keep remote <audio> muted because Kokoro 24 kHz PCM plays directly via unlocked
+        // WebAudio (bot-audio-chunk) for 100% reliable Mac audio + instant barge-in.
         if (remoteAudioRef.current) {
           remoteAudioRef.current.srcObject = remoteStream;
-          remoteAudioRef.current.muted = isMuted;
-          void remoteAudioRef.current.play().catch(() => undefined);
-        }
-        if (audioCtxRef.current) {
-          const remoteSrc =
-            audioCtxRef.current.createMediaStreamSource(remoteStream);
-          const remoteAnalyser = audioCtxRef.current.createAnalyser();
-          remoteAnalyser.fftSize = 256;
-          remoteSrc.connect(remoteAnalyser);
-          remoteAnalyserRef.current = remoteAnalyser;
+          remoteAudioRef.current.muted = true;
         }
       };
 
@@ -498,6 +714,7 @@ export default function JarvisPage(): React.JSX.Element {
             sdp: pc.localDescription?.sdp ?? offer.sdp,
             type: pc.localDescription?.type ?? offer.type,
             jarvis: true,
+            llm_model: selectedLiveModel,
             brief: {
               mode: "conversation",
               questions: [],
@@ -553,7 +770,15 @@ export default function JarvisPage(): React.JSX.Element {
             : "Failed to connect live voice session."
       );
     }
-  }, [handleLiveEvent, isMuted, liveConnected, liveConnecting, stopLiveVoice]);
+  }, [
+    ensureAudioContext,
+    handleLiveEvent,
+    isMuted,
+    liveConnected,
+    liveConnecting,
+    selectedLiveModel,
+    stopLiveVoice,
+  ]);
 
   const handleWakeToggle = useCallback(
     async (nextEnabled: boolean) => {
@@ -588,16 +813,18 @@ export default function JarvisPage(): React.JSX.Element {
 
   const handleMuteToggle = () => {
     const nextMuted = !isMuted;
+    isMutedRef.current = nextMuted;
     setIsMuted(nextMuted);
     if (localStreamRef.current) {
       for (const track of localStreamRef.current.getAudioTracks()) {
         track.enabled = !nextMuted;
       }
     }
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.muted = nextMuted;
+    if (speakerGainRef.current) {
+      speakerGainRef.current.gain.value = nextMuted ? 0 : 1;
     }
     if (nextMuted) {
+      clearSpokenAudio();
       detectorRef.current?.stop();
       if (!liveConnected) {
         setListeningState("off");
@@ -1071,7 +1298,40 @@ export default function JarvisPage(): React.JSX.Element {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-center gap-3">
+          {/* Live Voice SLM Toggle on TUF */}
+          <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-slate-800/80 bg-slate-950/60 px-3 py-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-400">
+              <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+              TUF Live SLM:
+            </span>
+            {availableLiveModels.map((m) => {
+              const active = selectedLiveModel === m.tag;
+              return (
+                <button
+                  key={m.tag}
+                  type="button"
+                  disabled={liveConnected || liveConnecting}
+                  onClick={() => chooseLiveModel(m.tag)}
+                  title={m.note}
+                  className={`rounded-xl border px-2.5 py-1 font-mono text-[11px] transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                    active
+                      ? "border-cyan-400/60 bg-cyan-500/20 font-semibold text-cyan-100 shadow-[0_0_16px_-6px_rgba(34,211,238,0.65)]"
+                      : "border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-cyan-400/35 hover:text-slate-100"
+                  }`}
+                >
+                  {m.tag}
+                </button>
+              );
+            })}
+            <Link
+              href="/models"
+              className="rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-1 font-mono text-[11px] text-indigo-200 hover:border-indigo-400/60"
+            >
+              All Roles →
+            </Link>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
             {!liveConnected ? (
               <button
                 type="button"
@@ -1092,7 +1352,110 @@ export default function JarvisPage(): React.JSX.Element {
                 End Live Call
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowSubtitles((v) => !v)}
+              aria-pressed={showSubtitles}
+              className={`inline-flex items-center gap-1.5 rounded-2xl border px-3.5 py-2.5 text-xs font-medium transition-all ${
+                showSubtitles
+                  ? "border-cyan-400/45 bg-cyan-500/15 text-cyan-100"
+                  : "border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-slate-600"
+              }`}
+            >
+              <Subtitles className="h-3.5 w-3.5" />
+              CC Subtitles {showSubtitles ? "ON" : "OFF"}
+            </button>
+
+            <button
+              type="button"
+              onClick={testSpeaker}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-700/80 bg-slate-900/70 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition-all hover:border-emerald-400/45 hover:text-emerald-200"
+            >
+              <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+              Test Speaker
+            </button>
           </div>
+
+          {audioPlayError && (
+            <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-400/45 bg-amber-950/40 px-4 py-2 text-xs text-amber-200">
+              <span>{audioPlayError}</span>
+              <button
+                type="button"
+                onClick={testSpeaker}
+                className="rounded-lg bg-amber-500/25 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-500/40"
+              >
+                Enable Sound
+              </button>
+            </div>
+          )}
+
+          {/* Live Cinema-Style Subtitles (CC) Panel */}
+          {showSubtitles && (liveConnected || subtitleUser || subtitleJarvis) && (
+            <div
+              role="region"
+              aria-label="Live Subtitles"
+              aria-live="polite"
+              className="mt-1 w-full max-w-2xl space-y-2 rounded-2xl border border-cyan-400/25 bg-slate-950/85 px-5 py-4 text-left shadow-[0_12px_40px_-12px_rgba(34,211,238,0.25)] backdrop-blur-xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+                <div className="flex items-center gap-2">
+                  <Subtitles className="h-3.5 w-3.5 text-cyan-400" />
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                    Live Subtitles (CC)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
+                  <Volume2
+                    className={`h-3 w-3 ${
+                      speakerOutputLevel > 0.02 ? "text-emerald-400" : "text-slate-500"
+                    }`}
+                  />
+                  <span>
+                    {orbState === "speaking"
+                      ? "Speaker Active"
+                      : subtitleStreaming
+                        ? "Streaming captions..."
+                        : "Ready"}
+                  </span>
+                </div>
+              </div>
+
+              {subtitleUser && (
+                <div className="flex items-start gap-2 text-xs text-slate-300">
+                  <span className="mt-0.5 shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-300">
+                    You
+                  </span>
+                  <p className="leading-relaxed text-slate-200">{subtitleUser}</p>
+                </div>
+              )}
+
+              <div className="flex items-start gap-2 text-sm sm:text-base">
+                <span className="mt-1 shrink-0 rounded bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+                  Jarvis
+                </span>
+                <p className="min-h-[1.5rem] leading-relaxed font-medium text-slate-50">
+                  {subtitleJarvis ? (
+                    <>
+                      {subtitleJarvis}
+                      {subtitleStreaming && (
+                        <span
+                          className="ml-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-cyan-400 align-middle"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs font-normal text-slate-400">
+                      {liveConnected
+                        ? "Speak naturally — live captions for your voice and Jarvis's reply appear here in real time."
+                        : "Subtitles will stream here when you start a live session."}
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+          )}
 
           <p className="max-w-lg text-xs text-slate-300/85">
             {isMuted
@@ -1103,7 +1466,7 @@ export default function JarvisPage(): React.JSX.Element {
           </p>
         </div>
 
-        <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+        <audio ref={remoteAudioRef} autoPlay playsInline muted className="sr-only" />
 
         {greeting && (
           <div className="w-full rounded-xl border border-indigo-400/35 bg-indigo-950/35 p-4 text-sm text-indigo-100">
