@@ -93,7 +93,7 @@ from techradar.rag.indexer import (
     scan_vault,
     sync_index,
 )
-from techradar.rag.rerank import CrossEncoderReranker
+from techradar.rag.rerank import CrossEncoderReranker, LexicalFallbackReranker, Reranker
 from techradar.rag.retrieve import RagDeps, retrieve
 from techradar.security.urls import load_allowlist
 from techradar.settings import Settings, get_settings
@@ -292,7 +292,15 @@ def get_rag_deps() -> RagDeps:
     completer = LiteLLMCompleter(roles, "http://ollama:11434")
     embedder = LiteLLMEmbedder(roles, "http://ollama:11434")
     ro_session_factory = make_session_factory("ro", settings)
-    reranker = CrossEncoderReranker(settings.reranker_path, settings.reranker_device)
+    reranker: Reranker
+    if settings.reranker_path.exists():
+        reranker = CrossEncoderReranker(settings.reranker_path, settings.reranker_device)
+    else:
+        logger.warning(
+            "Reranker weights missing at %s; using LexicalFallbackReranker",
+            settings.reranker_path,
+        )
+        reranker = LexicalFallbackReranker()
 
     return RagDeps(
         ro_session_factory=ro_session_factory,
