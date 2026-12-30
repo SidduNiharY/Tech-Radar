@@ -70,6 +70,7 @@ def _patch_phonemizer_for_noexec_tmp() -> None:
     try:
         import ctypes
         import tempfile
+        import weakref
 
         from phonemizer.backend.espeak import api as espeak_api  # type: ignore[import-not-found]
     except Exception:
@@ -84,6 +85,10 @@ def _patch_phonemizer_for_noexec_tmp() -> None:
         try:
             lib = ctypes.cdll.LoadLibrary(str(library))
             self._library = lib
+            try:
+                library_path = self._shared_library_path(lib)
+            except Exception:
+                library_path = Path(str(library))
             version = self._version()
             if version < (1, 48):
                 raise RuntimeError(f"espeak-{'.'.join(str(v) for v in version)} < 1.48")
@@ -98,6 +103,9 @@ def _patch_phonemizer_for_noexec_tmp() -> None:
                 self._unload(self._library)
             shutil.rmtree(self._tempdir, ignore_errors=True)
             raise
+
+        weakref.finalize(self, self._delete, self._library, self._tempdir)
+        self._library_path = library_path
 
     espeak_api.EspeakAPI.__init__ = _safe_init
     espeak_api.EspeakAPI._tr_noexec_patched = True
