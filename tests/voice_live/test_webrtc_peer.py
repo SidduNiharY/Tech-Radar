@@ -200,3 +200,26 @@ def test_select_ice_addresses_prefers_tailscale_and_loopback() -> None:
     # Without a Tailscale IP, keep all local addresses intact
     local_only = ["192.168.1.5", "127.0.0.1"]
     assert _select_ice_addresses(local_only) == local_only
+
+
+async def test_server_releases_gpu_lease_automatically_on_peer_disconnect(tmp_path: Path) -> None:
+    origin = "https://jarvis.tail3f5210.ts.net"
+    cfg = VoiceLiveConfig(
+        host="127.0.0.1",
+        port=7860,
+        allowed_hosts=build_allowed_hosts(port=7860, public_origin=origin),
+        public_origin=origin,
+        owner_login="owner@example.com",
+        voice_live_token="secret-token-never-in-browser",  # noqa: S106
+        data_dir=tmp_path / "voice-live",
+        env="prod",
+    )
+    server = VoiceLiveServer(cfg)
+    writer = SessionWriter(cfg.data_dir, "sess-auto-drop")
+    assert server.lease.acquire("sess-auto-drop") is True
+    server._writers["sess-auto-drop"] = writer
+
+    await server._on_session_disconnected("sess-auto-drop")
+    assert server.lease.is_held() is False
+    assert "sess-auto-drop" not in server._writers
+    assert writer.closed is True

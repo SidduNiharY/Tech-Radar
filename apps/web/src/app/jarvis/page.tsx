@@ -109,6 +109,7 @@ export default function JarvisPage(): React.JSX.Element {
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveConnecting, setLiveConnecting] = useState(false);
   const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
+  const liveSessionIdRef = useRef<string | null>(null);
   const [liveAudioLevel, setLiveAudioLevel] = useState(0);
   const [liveModelBadge, setLiveModelBadge] = useState<string | null>(null);
   const [liveDiagramCode, setLiveDiagramCode] = useState<string | null>(null);
@@ -173,8 +174,9 @@ export default function JarvisPage(): React.JSX.Element {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      if (notifyServer && liveSessionId) {
-        const sidToClose = liveSessionId;
+      const sidToClose = liveSessionIdRef.current;
+      liveSessionIdRef.current = null;
+      if (notifyServer && sidToClose) {
         void fetch(`/voice/api/sessions/${encodeURIComponent(sidToClose)}/end`, {
           method: "POST",
           headers: {
@@ -182,6 +184,7 @@ export default function JarvisPage(): React.JSX.Element {
             "x-tr-request": "1",
           },
           credentials: "same-origin",
+          keepalive: true,
           body: JSON.stringify({ partial: false }),
         }).catch(() => undefined);
       }
@@ -223,7 +226,7 @@ export default function JarvisPage(): React.JSX.Element {
         "Live session ended. Tap Go Live anytime to resume hands-free voice."
       );
     },
-    [liveSessionId]
+    []
   );
 
   useEffect(() => {
@@ -234,9 +237,12 @@ export default function JarvisPage(): React.JSX.Element {
       onWake: () => setOrbState("listening"),
     });
     detectorRef.current = engine;
+    const handlePageHide = () => stopLiveVoice(true);
+    window.addEventListener("pagehide", handlePageHide);
     return () => {
+      window.removeEventListener("pagehide", handlePageHide);
       engine.stop();
-      stopLiveVoice(false);
+      stopLiveVoice(true);
       if (slowPollTimerRef.current !== null) {
         window.clearTimeout(slowPollTimerRef.current);
       }
@@ -522,6 +528,7 @@ export default function JarvisPage(): React.JSX.Element {
       }
 
       await pc.setRemoteDescription(answer);
+      liveSessionIdRef.current = answer.session_id ?? null;
       setLiveSessionId(answer.session_id ?? null);
       setLiveConnected(true);
       setLiveConnecting(false);
