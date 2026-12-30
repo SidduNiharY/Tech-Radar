@@ -18,6 +18,7 @@ from techradar.voice.engines import (
     FasterWhisperTranscriber,
     UnsafeModelWeightsError,
     Wav2Vec2PhonemeModel,
+    _decode_audio_16k_f32,
     load_engines,
     verify_model_dir,
 )
@@ -321,3 +322,41 @@ def test_patch_phonemizer_sets_library_path_without_copying_to_tmp(
     assert loaded == [str(tmp_path / "libespeak-ng.so")]
     assert inst._library_path == tmp_path / "libespeak-ng.so"  # type: ignore[attr-defined]
     assert not any(Path(inst._tempdir).iterdir())  # type: ignore[attr-defined]
+
+
+def test_faster_whisper_transcribe_pcm16_and_wav_decode_16k(tmp_path: Path) -> None:
+    """In-memory PCM16 and WAV decoding avoid PyAV's removed metadata_errors kwarg."""
+    stt_dir = _make_stt_dir(tmp_path)
+    seen_audio: list[Any] = []
+
+    class FakeWhisperModel:
+        def transcribe(self, audio: Any, **_kwargs: Any) -> tuple[Any, Any]:
+            seen_audio.append(audio)
+            seg = SimpleNamespace(text="hello jarvis", words=[])
+            info = SimpleNamespace(language="en", duration=0.5)
+            return iter([seg]), info
+
+    transcriber = FasterWhisperTranscriber(
+        stt_dir,
+        device="cpu",
+        compute_type="int8",
+        model_factory=lambda *a, **kw: FakeWhisperModel(),
+    )
+    pcm = (np.ones(1600, dtype=np.int16) * 1000).tobytes()
+    tr = transcriber.transcribe_pcm16(pcm, sample_rate=16_000)
+    assert tr.text == "hello jarvis"
+    assert isinstance(seen_audio[0], np.ndarray)
+    assert seen_audio[0].dtype == np.float32
+    assert seen_audio[0].shape == (1600,)
+
+    # Decode a 24 kHz WAV file and verify it resamples cleanly to 16 kHz float32
+    wav_path = tmp_path / "sample_24k.wav"
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24_000)
+        wf.writeframes((np.zeros(2400, dtype=np.int16)).tobytes())
+
+    decoded = _decode_audio_16k_f32(wav_path)
+    assert decoded.dtype == np.float32
+    assert decoded.shape == (1600,)

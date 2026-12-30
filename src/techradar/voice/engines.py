@@ -121,6 +121,48 @@ def verify_model_dir(
             raise FileNotFoundError(f"TTS model directory has no voices .npz/.json file: {path}")
 
 
+def _decode_audio_16k_f32(path: Path) -> Any:
+    """Decode local WAV (stdlib wave) or other audio (PyAV without legacy kwargs) to 16 kHz f32."""
+    import wave
+
+    import numpy as np
+
+    if path.suffix.lower() == ".wav":
+        with wave.open(str(path), "rb") as wf:
+            sr = wf.getframerate()
+            ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            raw = wf.readframes(wf.getnframes())
+        if sw == 2:
+            arr = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        elif sw == 4:
+            arr = np.frombuffer(raw, dtype="<i4").astype(np.float32) / 2147483648.0
+        else:
+            raise ValueError(f"unsupported WAV sample width: {sw}")
+        if ch > 1:
+            arr = arr.reshape(-1, ch).mean(axis=1)
+        if sr != 16_000 and arr.size > 0:
+            out_len = max(1, int(round(arr.size * 16_000 / sr)))
+            x_old = np.linspace(0.0, 1.0, num=arr.size, endpoint=False)
+            x_new = np.linspace(0.0, 1.0, num=out_len, endpoint=False)
+            arr = np.interp(x_new, x_old, arr).astype(np.float32)
+        return np.ascontiguousarray(arr, dtype=np.float32)
+
+    import av  # type: ignore[import-not-found]
+
+    resampler = av.AudioResampler(format="flt", layout="mono", rate=16_000)
+    chunks: list[Any] = []
+    with av.open(str(path), mode="r") as container:
+        for frame in container.decode(audio=0):
+            resampled = resampler.resample(frame)
+            frames = resampled if isinstance(resampled, list) else [resampled]
+            for rf in frames:
+                chunks.append(rf.to_ndarray().reshape(-1))
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.ascontiguousarray(np.concatenate(chunks), dtype=np.float32)
+
+
 class FasterWhisperTranscriber:
     """Offline CTranslate2 Whisper transcriber implementing `Transcriber`."""
 
@@ -138,6 +180,7 @@ class FasterWhisperTranscriber:
         self.device = device
         self.compute_type = compute_type
         self.initial_prompt = initial_prompt
+        self._custom_factory = model_factory is not None
         os.environ["HF_HUB_OFFLINE"] = "1"
 
         if model_factory is not None:
@@ -157,10 +200,9 @@ class FasterWhisperTranscriber:
                 local_files_only=True,
             )
 
-    def transcribe(self, path: Path) -> Transcript:
-        """Transcribe a local audio file with word timings, VAD, and filler preservation."""
+    def _run_model(self, audio: Any) -> Transcript:
         segments, info = self._model.transcribe(
-            str(path),
+            audio,
             word_timestamps=True,
             vad_filter=True,
             initial_prompt=self.initial_prompt,
@@ -193,6 +235,26 @@ class FasterWhisperTranscriber:
             lang=lang,
             duration_s=round(max(0.0, duration), 3),
         )
+
+    def transcribe_pcm16(self, pcm_bytes: bytes, sample_rate: int = 16_000) -> Transcript:
+        """Transcribe raw mono int16 PCM bytes in-memory without temp files or PyAV."""
+        import numpy as np
+
+        if len(pcm_bytes) < 2:
+            return Transcript(text="", words=[], lang="en", duration_s=0.0)
+        usable = len(pcm_bytes) - (len(pcm_bytes) % 2)
+        arr = np.frombuffer(pcm_bytes[:usable], dtype="<i2").astype(np.float32) / 32768.0
+        if sample_rate != 16_000 and arr.size > 0:
+            out_len = max(1, int(round(arr.size * 16_000 / sample_rate)))
+            x_old = np.linspace(0.0, 1.0, num=arr.size, endpoint=False)
+            x_new = np.linspace(0.0, 1.0, num=out_len, endpoint=False)
+            arr = np.interp(x_new, x_old, arr).astype(np.float32)
+        return self._run_model(np.ascontiguousarray(arr, dtype=np.float32))
+
+    def transcribe(self, path: Path) -> Transcript:
+        """Transcribe a local audio file with word timings, VAD, and filler preservation."""
+        audio: Any = str(path) if self._custom_factory else _decode_audio_16k_f32(Path(path))
+        return self._run_model(audio)
 
 
 def _default_wav2vec2_loader(

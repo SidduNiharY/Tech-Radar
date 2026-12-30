@@ -20,9 +20,7 @@ import logging
 import math
 import os
 import re
-import tempfile
 import time
-import wave
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -547,17 +545,20 @@ class LiveWebRTCPeer:
 
             @channel.on("open")
             def on_open() -> None:
-                cache = _get_engine_cache(self._model_root)
-                has_stt = cache.get_stt() is not None
-                has_tts = cache.get_tts() is not None
-                self._send_event(
-                    {
-                        "type": "live-status",
-                        "stt_ready": has_stt,
-                        "tts_ready": has_tts,
-                        "model": self._llm_model,
-                    }
-                )
+                async def _warm_and_report() -> None:
+                    cache = _get_engine_cache(self._model_root)
+                    has_stt = (await asyncio.to_thread(cache.get_stt)) is not None
+                    has_tts = (await asyncio.to_thread(cache.get_tts)) is not None
+                    self._send_event(
+                        {
+                            "type": "live-status",
+                            "stt_ready": has_stt,
+                            "tts_ready": has_tts,
+                            "model": self._llm_model,
+                        }
+                    )
+
+                self._spawn(_warm_and_report())
 
             @channel.on("message")
             def on_message(message: Any) -> None:
@@ -668,14 +669,7 @@ class LiveWebRTCPeer:
             return
 
         def _run_stt() -> str:
-            with tempfile.TemporaryDirectory(prefix="live-stt-") as td:
-                wav_path = Path(td) / "utt.wav"
-                with wave.open(str(wav_path), "wb") as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(LIVE_SAMPLE_RATE_IN)
-                    wf.writeframes(pcm_16k)
-                return stt.transcribe(wav_path).text.strip()
+            return stt.transcribe_pcm16(pcm_16k, sample_rate=LIVE_SAMPLE_RATE_IN).text.strip()
 
         try:
             transcript = await asyncio.to_thread(_run_stt)
