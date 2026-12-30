@@ -84,6 +84,7 @@ from techradar.ops.status import (
 )
 from techradar.settings import get_settings, read_secret
 from techradar.voice.intake import NOT_VOICE_REPLY
+from techradar.worker.names import queue_for_task
 
 logger = logging.getLogger(__name__)
 
@@ -409,7 +410,43 @@ async def post_init(application: Application) -> None:
             }
         )
         proc_app = App(connector=connector)
-        application.bot_data["procrastinate_app"] = proc_app
+
+        class _RoutedTaskDeferrer:
+            def __init__(self, router: Any, name: str, queue: str, kwargs: dict[str, Any]) -> None:
+                self._router = router
+                self._name = name
+                self._queue = queue
+                self._kwargs = kwargs
+
+            async def defer_async(self, **task_kwargs: Any) -> Any:
+                inner = await self._router._ensure_open()
+                return await inner.configure_task(
+                    name=self._name, queue=self._queue, **self._kwargs
+                ).defer_async(**task_kwargs)
+
+        class _RoutedProcrastinateApp:
+            """Route `configure_task(name=...)` onto each task's worker queue and open lazily."""
+
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+                self._opened = False
+                self._lock = asyncio.Lock()
+
+            async def _ensure_open(self) -> Any:
+                async with self._lock:
+                    if not self._opened:
+                        await self._inner.open_async()
+                        self._opened = True
+                return self._inner
+
+            def configure_task(self, *, name: str, queue: str | None = None, **kwargs: Any) -> Any:
+                target_queue = queue if queue is not None else queue_for_task(name)
+                return _RoutedTaskDeferrer(self, name, target_queue, kwargs)
+
+            def __getattr__(self, item: str) -> Any:
+                return getattr(self._inner, item)
+
+        application.bot_data["procrastinate_app"] = _RoutedProcrastinateApp(proc_app)
     except Exception as exc:
         logger.warning("Failed to initialize procrastinate in bot: %s", exc)
 
