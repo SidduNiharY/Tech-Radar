@@ -598,6 +598,7 @@ class LiveWebRTCPeer:
         llm_model: str = DEFAULT_LIVE_LLM_MODEL,
         model_root: Path = Path("/data/voice-live/models"),
         echo_filter: EchoFilter | None = None,
+        on_disconnect: Any = None,
     ) -> None:
         self._offer = offer
         self._writer = writer
@@ -606,6 +607,8 @@ class LiveWebRTCPeer:
         self._llm_model = llm_model
         self._model_root = model_root
         self._echo = echo_filter if echo_filter is not None else EchoFilter()
+        self._on_disconnect = on_disconnect
+        self._disconnect_notified = False
 
         self._pc: Any = None
         self._dc: Any = None
@@ -699,11 +702,29 @@ class LiveWebRTCPeer:
             if track.kind == "audio":
                 self._spawn(self._consume_inbound_audio(track))
 
+        async def _handle_terminal_state() -> None:
+            if not self._closed:
+                await self.disconnect()
+            if self._on_disconnect is not None and not self._disconnect_notified:
+                self._disconnect_notified = True
+                try:
+                    res = self._on_disconnect(self._writer.session_id)
+                    if asyncio.iscoroutine(res):
+                        await res
+                except Exception:
+                    logger.debug("on_disconnect callback failed", exc_info=True)
+
         @self._pc.on("connectionstatechange")
         async def on_state_change() -> None:
             state = getattr(self._pc, "connectionState", "")
-            if state in {"failed", "closed"} and not self._closed:
-                await self.disconnect()
+            if state in {"failed", "closed"}:
+                await _handle_terminal_state()
+
+        @self._pc.on("iceconnectionstatechange")
+        async def on_ice_state_change() -> None:
+            ice_state = getattr(self._pc, "iceConnectionState", "")
+            if ice_state in {"failed", "closed"}:
+                await _handle_terminal_state()
 
         ice_complete = asyncio.Event()
         if getattr(self._pc, "iceGatheringState", "complete") == "complete":

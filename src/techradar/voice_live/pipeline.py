@@ -108,6 +108,7 @@ async def _default_smallwebrtc_peer(
     ollama_base_url: str = DEFAULT_LOOPBACK_OLLAMA,
     llm_model: str = "gemma4:e2b-it-qat",
     echo_filter: EchoFilter | None = None,
+    on_disconnect: Callable[[str], Awaitable[None]] | None = None,
 ) -> WebRTCPeer:
     """Lazy-load local real-time WebRTC peer (`aiortc`) only when serving real traffic."""
     from pathlib import Path
@@ -123,6 +124,7 @@ async def _default_smallwebrtc_peer(
         llm_model=llm_model,
         model_root=model_root,
         echo_filter=echo_filter,
+        on_disconnect=on_disconnect,
     )
 
 
@@ -136,12 +138,19 @@ class PipecatVoicePipeline:
         llm_model: str = "gemma4:e2b-it-qat",
         echo_filter: EchoFilter | None = None,
         peer_factory: PeerFactory | None = None,
+        on_session_disconnected: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.ollama_base_url = validate_loopback_ollama_url(ollama_base_url)
         self.llm_model = llm_model
         self.echo_filter = echo_filter if echo_filter is not None else EchoFilter()
         self._peer_factory = peer_factory
+        self._on_session_disconnected = on_session_disconnected
         self._sessions: dict[str, _ActiveSession] = {}
+
+    async def _handle_peer_disconnect(self, session_id: str) -> None:
+        await self.end_session(session_id, partial=True)
+        if self._on_session_disconnected is not None:
+            await self._on_session_disconnected(session_id)
 
     @property
     def active_session_ids(self) -> tuple[str, ...]:
@@ -164,6 +173,7 @@ class PipecatVoicePipeline:
                 ollama_base_url=self.ollama_base_url,
                 llm_model=self.llm_model,
                 echo_filter=self.echo_filter,
+                on_disconnect=self._handle_peer_disconnect,
             )
         try:
             await peer.initialize(sdp=offer.sdp, type=offer.type)

@@ -243,11 +243,19 @@ class VoiceLiveServer:
             else PipecatVoicePipeline(
                 ollama_base_url=config.ollama_base_url,
                 echo_filter=self.echo_filter,
+                on_session_disconnected=self._on_session_disconnected,
             )
         )
         self.api_client = api_client
         self._writers: dict[str, SessionWriter] = {}
         self.app = self._build_app()
+
+    async def _on_session_disconnected(self, session_id: str) -> None:
+        """Auto-release the GPU lease when a WebRTC peer drops without calling /end."""
+        writer = self._writers.pop(session_id, None)
+        if writer is not None and not writer.closed:
+            writer.close(partial=True)
+        self.lease.release(session_id)
 
     def _authorize_request(self, request: Request) -> None:
         headers = request.headers
